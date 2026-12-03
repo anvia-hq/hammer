@@ -1,58 +1,26 @@
-import type { z } from "zod";
+import type {
+  ReviewBackend,
+  ReviewConversation,
+  ReviewConversationOptions,
+  ReviewerToolDefinition,
+  SalvageAttempt,
+  SalvageHooks,
+  SinglePassSuccess,
+  SinglePassUsage,
+  TurnOutcome,
+} from "./types";
 
-import type { SinglePassSuccess, SinglePassUsage } from "./run";
-import type { SkillSet } from "./skills";
-import type { StreamedTextSink } from "./stream";
-
-export interface ReviewerToolDefinition {
-  name: string;
-  description: string;
-  inputSchema: z.ZodObject<z.ZodRawShape>;
-  execute(input: Record<string, unknown>): Promise<unknown>;
-}
-
-export interface ReviewConversationOptions {
-  instructions: string;
-  tools: ReviewerToolDefinition[];
-  maxTurns: number;
-  maxTokens?: number | undefined;
-  reasoningEffort?: string | undefined;
-  outputSchema?: z.ZodType<unknown> | undefined;
-  onText?: StreamedTextSink | undefined;
-  beginFinalize?: (() => void) | undefined;
-  startGuard?: (() => void) | undefined;
-  onUsage?: ((usage: SinglePassUsage) => void) | undefined;
-  skills?: SkillSet | undefined;
-}
-
-export interface TurnOutcome {
-  text: string;
-  usage: SinglePassUsage;
-  finishReason?: string;
-}
-
-export interface SalvageAttempt {
-  text: string;
-  usage: SinglePassUsage;
-  stop: string;
-}
-
-export interface SalvageHooks {
-  begin?: () => void;
-  accept: (attempt: SalvageAttempt) => SinglePassSuccess | null;
-}
-
-export interface ReviewConversation {
-  turn(prompt: string): Promise<TurnOutcome | null>;
-  salvage(error: unknown, hooks: SalvageHooks): Promise<SinglePassSuccess | null>;
-}
-
-export interface ReviewBackend {
-  readonly id: string;
-  createConversation(options: ReviewConversationOptions): ReviewConversation;
-}
-
-export type { SinglePassSuccess, SinglePassUsage };
+export type {
+  ReviewBackend,
+  ReviewConversation,
+  ReviewConversationOptions,
+  ReviewerToolDefinition,
+  SalvageAttempt,
+  SalvageHooks,
+  SinglePassSuccess,
+  SinglePassUsage,
+  TurnOutcome,
+};
 
 export const ZERO_USAGE: SinglePassUsage = {
   inputTokens: 0,

@@ -9,15 +9,19 @@ import {
   salvageTruncatedReview,
   validateBatchOutput,
   type PullFileEntry,
-  type ReviewBatch,
 } from "@anvia/hammer-core";
 import { toAnviaTools, createAnviaBackend } from "./anvia-backend";
 import type {
   ReviewBackend,
   ReviewConversation,
   ReviewConversationOptions,
+  SinglePassErrorCode,
+  SinglePassFailure,
+  SinglePassResult,
+  SinglePassSuccess,
+  SinglePassUsage,
   TurnOutcome,
-} from "./backend";
+} from "./types";
 import { addUsage, ZERO_USAGE } from "./backend";
 import type { PrDiff, PrMeta } from "./diff";
 import { parseModelRefWithBase } from "./model";
@@ -32,40 +36,13 @@ import { SKILL_REVIEW_INSTRUCTIONS, type SkillSet } from "./skills";
 import type { StreamedTextSink } from "./stream";
 import type { PrDiscussionInput } from "./tools";
 
-export type SinglePassErrorCode =
-  | "invalid_model"
-  | "unsupported_provider"
-  | "missing_base_url"
-  | "schema_violation"
-  | "generate_failed"
-  | "unexpected_outcome";
-
-export interface SinglePassUsage {
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
-}
-
-export interface SinglePassFailure {
-  ok: false;
-  error: SinglePassErrorCode;
-  issues: Array<{ path: string; message: string }>;
-  finishReason?: string;
-  outputChars?: number;
-  repairAttempted?: boolean;
-}
-
-export interface SinglePassSuccess {
-  ok: true;
-  batch: ReviewBatch;
-  usage: SinglePassUsage;
-  partial?: boolean;
-  note?: string;
-  finishReason?: string;
-  outputChars?: number;
-}
-
-export type SinglePassResult = SinglePassSuccess | SinglePassFailure;
+export type {
+  SinglePassErrorCode,
+  SinglePassFailure,
+  SinglePassResult,
+  SinglePassSuccess,
+  SinglePassUsage,
+};
 
 export interface SinglePassRunInput extends BuildReviewPromptInput {
   model: string;
