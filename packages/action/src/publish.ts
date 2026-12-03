@@ -10,20 +10,9 @@ import {
 } from "@anvia/hammer-core";
 import type { ReviewPipelineResult } from "@anvia/hammer-agents";
 import type { GitHubPort } from "./github";
+import type { PublishTarget, RunComment } from "./types";
 
-export interface PublishTarget {
-  owner: string;
-  repo: string;
-  number: number;
-  headSha: string;
-  serverUrl?: string;
-  repoUrl?: string;
-  runUrl?: string;
-}
-
-export interface RunComment {
-  write(body: string): Promise<void>;
-}
+export type { PublishTarget, RunComment };
 
 export function createRunComment(
   github: GitHubPort,

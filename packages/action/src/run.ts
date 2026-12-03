@@ -14,7 +14,6 @@ import {
   renderInterruptedBody,
   renderSummaryBody,
   selectThreadsToResolve,
-  type PriceCatalog,
   fetchGatewayCatalog,
   fetchPullFiles,
   formatReviewEvent,
@@ -37,10 +36,9 @@ import {
   runReviewPipeline,
   type ReviewBackend,
   type PromptGuidelines,
-  type ReviewPipelineInput,
 } from "@anvia/hammer-agents";
-import { createClaudeSdkBackend, type ClaudeQueryFn } from "@anvia/hammer-claude";
-import { createCodexBackend, type CodexExecFn } from "@anvia/hammer-codex";
+import { createClaudeSdkBackend } from "@anvia/hammer-claude";
+import { createCodexBackend } from "@anvia/hammer-codex";
 import { checkoutHead } from "./checkout";
 import { provisionClaudeBinary } from "./claude-binary";
 import { codexTokenValues, parseCodexAuth, seedCodexHome } from "./codex-auth";
@@ -52,30 +50,10 @@ import { configOverrides, readInputs, type ActionInputs } from "./inputs";
 import { requestPlatformToken } from "./platform";
 import { createProgressReporter, type ProgressReporter } from "./progress";
 import { createCommentStatus, type CommentStatus } from "./status";
-import { createRunComment, publishReview, type PublishTarget, type RunComment } from "./publish";
+import { createRunComment, publishReview } from "./publish";
+import type { ActionDependencies, ActionRuntime, PublishTarget, RunComment } from "./types";
 
-export interface ActionRuntime {
-  getInput(name: string): string;
-  setSecret(value: string): void;
-  setOutput(name: string, value: string): void;
-  saveState(name: string, value: string): void;
-  info(message: string): void;
-  notice(message: string): void;
-  warning(message: string): void;
-  setFailed(message: string): void;
-  summary(markdown: string): Promise<void>;
-}
-export interface ActionDependencies {
-  github?: GitHubPort;
-  model?: ReviewPipelineInput["model"];
-  backend?: ReviewBackend;
-  claudeQuery?: ClaudeQueryFn;
-  codexExec?: CodexExecFn;
-  checkout?: typeof checkoutHead;
-  skillsDirectory?: string;
-  platformToken?: typeof requestPlatformToken;
-  fetchPricing?: (baseUrl: string, apiKey: string) => Promise<PriceCatalog>;
-}
+export type { ActionDependencies, ActionRuntime };
 const DEFAULT_SKILLS_DIRECTORY = fileURLToPath(new URL("../../../skills", import.meta.url));
 
 const CLAUDE_CHILD_ENV = [
