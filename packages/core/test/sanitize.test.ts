@@ -176,4 +176,11 @@ describe("sanitizeComment", () => {
     });
     expect(kept).toBe("[pr](https://github.corp.example/octo/hello/pull/1)");
   });
+
+  it("handles deeply nested tags and unclosed long links without backtracking", () => {
+    const deep = `${"<im<b>".repeat(12)}g src="https://evil.example/p.png"${">".repeat(12)}`;
+    expect(sanitizeComment(deep)).not.toContain("<img");
+    const unclosed = `[a](https://github.com/o/r/blob/main/${"a".repeat(60)} and more text`;
+    expect(sanitizeComment(unclosed)).toBe(unclosed);
+  });
 });

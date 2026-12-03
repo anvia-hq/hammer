@@ -73,9 +73,9 @@ export function redactSecrets(text: string): string {
 }
 
 const MARKDOWN_IMAGE =
-  /!\[[^\]]*\]\((?:[^()\s]+|\([^()\s]*\))+(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g;
+  /!\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g;
 const MARKDOWN_LINK =
-  /\[([^\]]*)\]\(((?:[^()\s]+|\([^()\s]*\))+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g;
+  /\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g;
 const REFERENCE_LINK_DEF = /^\s*\[[^\]]+\]:\s*\S+.*$/gm;
 const REFERENCE_IMAGE = /!\[[^\]]*\]\[[^\]]*\]/g;
 const HTML_TAG = /<\/?([a-zA-Z][a-zA-Z0-9]*)[^<>]*>/g;
@@ -147,7 +147,7 @@ function closeOpenDetails(text: string, maxChars: number): string {
 export function sanitizeComment(text: string, options: SanitizeCommentOptions = {}): string {
   const prefix = allowedLinkPrefix(options);
   let current = text;
-  for (let pass = 0; pass < 8; pass += 1) {
+  for (;;) {
     const next = neutralizeHtml(
       flattenDisallowedLinks(
         current
@@ -164,11 +164,6 @@ export function sanitizeComment(text: string, options: SanitizeCommentOptions = 
   }
   const withoutPings = current.replace(MENTION, `@${MENTION_BREAK}`);
   const limit = Math.max(0, Math.floor(options.maxChars ?? MAX_COMMENT_CHARS));
-
-  if (withoutPings.length > limit) {
-    return closeOpenDetails(withoutPings, limit);
-  }
-
   return closeOpenDetails(withoutPings, limit);
 }
 
