@@ -17,21 +17,25 @@ export interface SelectThreadsOptions {
 
 export function selectThreadsToResolve(options: SelectThreadsOptions): string[] {
   if (!options.complete) return [];
+
   const reported = options.reported.map((finding) => ({
     fp: fingerprints(finding.path, finding.body, finding.suggestion),
-    hasSuggestion: finding.suggestion !== undefined,
+    hasSuggestion: finding.suggestion !== undefined && finding.suggestion.trim() !== "",
   }));
-  return options.threads
-    .filter((thread) => {
-      const outdatedHere = thread.outdated && options.reviewedPaths.has(thread.path);
-      if (!outdatedHere && options.judgedFixed?.has(thread.id) !== true) return false;
-      const marker = parseFingerprintMarker(thread.body);
-      if (marker === undefined) return false;
-      return !reported.some(
-        (entry) =>
-          entry.fp.bodyFp === marker.bodyFp ||
-          (entry.hasSuggestion && entry.fp.suggestionFp === marker.suggestionFp),
-      );
-    })
-    .map((thread) => thread.id);
+  return options.threads.flatMap((thread) => {
+    const outdatedHere = thread.outdated && options.reviewedPaths.has(thread.path);
+
+    if (!outdatedHere && options.judgedFixed?.has(thread.id) !== true) return [];
+
+    const marker = parseFingerprintMarker(thread.body);
+
+    if (marker === undefined) return [];
+
+    const stillReported = reported.some(
+      (entry) =>
+        entry.fp.bodyFp === marker.bodyFp ||
+        (entry.hasSuggestion && entry.fp.suggestionFp === marker.suggestionFp),
+    );
+    return stillReported ? [] : [thread.id];
+  });
 }

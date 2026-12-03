@@ -136,23 +136,29 @@ export function validateFindings(
       dropped.push({ finding, reason: "below_min_severity" });
       continue;
     }
+
     if (finding.confidence < MIN_FINDING_CONFIDENCE) {
       dropped.push({ finding, reason: "low_confidence" });
       continue;
     }
+
     const entry = anchors.get(finding.path);
+
     if (entry === undefined) {
       note(finding, "unknown_path");
       continue;
     }
+
     if (entry.deleted) {
       note(finding, "deleted_file");
       continue;
     }
+
     const start =
       finding.startLine === undefined ? finding.line : Math.min(finding.startLine, finding.line);
     const end =
       finding.startLine === undefined ? finding.line : Math.max(finding.startLine, finding.line);
+
     if (rangeInOneHunk(entry.hunks, start, end)) {
       candidates.push({
         finding,

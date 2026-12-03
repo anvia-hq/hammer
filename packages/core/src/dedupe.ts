@@ -53,7 +53,9 @@ export function parsePriorFingerprints(commentBodies: string[]): Set<string> {
     for (const match of body.matchAll(FINGERPRINT_MARKER_RE)) {
       const bodyFp = match[1];
       const suggestionFp = match[2];
+
       if (bodyFp !== undefined) found.add(bodyFp.toLowerCase());
+
       if (suggestionFp !== undefined) found.add(suggestionFp.toLowerCase());
     }
   }
@@ -64,15 +66,16 @@ export function parseFingerprintMarker(body: string): FindingFingerprints | unde
   const match = new RegExp(FINGERPRINT_MARKER_RE.source, "i").exec(body);
   const bodyFp = match?.[1];
   const suggestionFp = match?.[2];
+
   if (bodyFp === undefined || suggestionFp === undefined) return undefined;
+
   return { bodyFp: bodyFp.toLowerCase(), suggestionFp: suggestionFp.toLowerCase() };
 }
 
 export function isDuplicate(finding: DedupeFinding, priorSet: Set<string>): boolean {
   const fp = fingerprints(finding.path, finding.body, finding.suggestion);
-  return (
-    priorSet.has(fp.bodyFp) || (finding.suggestion !== undefined && priorSet.has(fp.suggestionFp))
-  );
+  const hasSuggestion = finding.suggestion !== undefined && finding.suggestion.trim() !== "";
+  return priorSet.has(fp.bodyFp) || (hasSuggestion && priorSet.has(fp.suggestionFp));
 }
 
 export function filterDuplicates<T extends DedupeFinding>(
@@ -110,14 +113,18 @@ function renderFindingLines(
         ? `${prior.body.slice(0, PRIOR_BODY_SNIPPET_CHARS)}…`
         : prior.body;
     const line = `- ${prior.path}:${prior.line} — ${prior.title}: ${snippet}`;
+
     if (length + line.length + 1 > maxChars) {
       omitted += 1;
       continue;
     }
+
     kept.push(line);
     length += line.length + 1;
   }
+
   if (omitted > 0) kept.push(`- ${omitted} more earlier findings omitted to save space.`);
+
   const full = `${kept.join("\n")}\n`;
   return full.length > maxChars ? full.slice(0, maxChars) : full;
 }

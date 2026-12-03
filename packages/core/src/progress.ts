@@ -41,11 +41,10 @@ function oneLine(value: string, limit = MAX_DETAIL_CHARS): string {
 
 function plural(count: number, word: string): string {
   if (count === 1) return `1 ${word}`;
+
   return `${count} ${word.endsWith("ch") ? `${word}es` : `${word}s`}`;
 }
 
-// Every line carries the "[hammer]" prefix so model- or PR-controlled text can never start a
-// line with "::" and be read by the runner as a workflow command.
 export function formatReviewEvent(event: ReviewEvent): string {
   switch (event.type) {
     case "plan":
@@ -73,14 +72,14 @@ export function formatReviewEvent(event: ReviewEvent): string {
       const suffix = diagnostics.length > 0 ? ` (${diagnostics.join(", ")})` : "";
       return event.ok
         ? `[hammer] review done, ${plural(event.findings, "finding")}${suffix}`
-        : `[hammer] review failed${event.error ? `: ${oneLine(event.error)}` : ""}${suffix}`;
+        : `[hammer] review failed${event.error ? `: ${oneLine(redactSecrets(event.error))}` : ""}${suffix}`;
     }
     case "verify_start":
       return `[hammer] verifying ${plural(event.findings, "finding")}`;
     case "verify_end":
       return event.unverified === undefined
         ? `[hammer] verification kept ${event.kept}, dropped ${event.dropped}`
-        : `[hammer] verification did not finish (${oneLine(event.unverified)}); keeping ${plural(event.kept, "finding")} unverified`;
+        : `[hammer] verification did not finish (${oneLine(redactSecrets(event.unverified))}); keeping ${plural(event.kept, "finding")} unverified`;
     case "filtered": {
       const parts = [
         event.belowSeverity > 0 ? `${event.belowSeverity} below min severity` : null,
@@ -122,13 +121,17 @@ export function initialProgress(options: InitialProgressOptions): ProgressState 
     { id: "checkout", label: "Check out the PR head", status: "running" },
     { id: "review", label: `Review ${plural(options.files, "file")}`, status: "pending" },
   ];
+
   if (options.verify) steps.push({ id: "verify", label: "Verify findings", status: "pending" });
+
   steps.push({ id: "post", label: "Post the review", status: "pending" });
-  return {
-    steps,
-    ...(options.runUrl ? { runUrl: options.runUrl } : {}),
-    ...(options.lastSha ? { lastSha: options.lastSha } : {}),
-  };
+  const state: ProgressState = { steps };
+
+  if (options.runUrl) state.runUrl = options.runUrl;
+
+  if (options.lastSha) state.lastSha = options.lastSha;
+
+  return state;
 }
 
 function setStep(
@@ -141,8 +144,13 @@ function setStep(
     ...state,
     steps: state.steps.map((step) => {
       if (step.id !== id) return step;
+
       const { detail: _previous, ...rest } = step;
-      return { ...rest, status, ...(detail ? { detail } : {}) };
+      const next: ProgressStep = { ...rest, status };
+
+      if (detail) next.detail = detail;
+
+      return next;
     }),
   };
 }
@@ -189,14 +197,18 @@ export function renderProgressBody(state: ProgressState): string {
       (step) => `${STEP_MARK[step.status]} ${step.label}${step.detail ? ` (${step.detail})` : ""}`,
     ),
   ];
+
   if (state.lastSha) lines.push("", `<!-- hammer:last-sha=${state.lastSha} -->`);
+
   return `${lines.join("\n")}\n`;
 }
 
 export const PROGRESS_MARKER = "Review in progress.";
 
 export function isProgressBody(body: string | null | undefined): boolean {
-  return body?.includes(PROGRESS_MARKER) === true;
+  if (!body) return false;
+
+  return body.startsWith(`<!-- hammer:summary -->\n### Hammer Review\n\n${PROGRESS_MARKER}`);
 }
 
 export function renderInterruptedBody(options: {
@@ -209,9 +221,11 @@ export function renderInterruptedBody(options: {
     "",
     `The previous review did not finish, and this update was not reviewed: ${options.reason}.`,
   ];
+
   if (options.lastSha) {
     lines.push("", `Last reviewed commit: \`${options.lastSha.slice(0, 7)}\``);
     lines.push("", `<!-- hammer:last-sha=${options.lastSha} -->`);
   }
+
   return `${lines.join("\n")}\n`;
 }

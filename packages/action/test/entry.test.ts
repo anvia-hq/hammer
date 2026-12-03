@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-
-vi.mock("../src/run", () => ({ runAction: vi.fn(async () => {}) }));
-vi.mock("../src/runtime", () => ({ runtime: {} }));
+import { main } from "../src/index";
 
 describe("action entries", () => {
   it("starts the main run", async () => {
-    const { runAction } = await import("../src/run");
-    await import("../src/index");
-    expect(runAction).toHaveBeenCalledOnce();
+    const mockRunAction = vi.fn(async () => {});
+    const mockRuntime = {} as NonNullable<Parameters<typeof main>[1]>;
+    await main(mockRunAction, mockRuntime);
+    expect(mockRunAction).toHaveBeenCalledOnce();
+    expect(mockRunAction).toHaveBeenCalledWith(mockRuntime, process.env);
   });
   it("exposes post cleanup", async () => {
     expect((await import("../src/post")).post).toBeTypeOf("function");

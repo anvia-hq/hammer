@@ -41,20 +41,26 @@ async function stageOne(
   warn: (message: string) => void,
 ): Promise<string | undefined> {
   const instructions = await source.content(`${base}/SKILL.md`);
+
   if (instructions === undefined) {
     warn(`Skipping ${base}: no SKILL.md`);
     return undefined;
   }
+
   const name = skillName(instructions);
+
   if (name === undefined || !NAME_RE.test(name)) {
     warn(`Skipping ${base}: SKILL.md needs a frontmatter name`);
     return undefined;
   }
+
   const target = join(stagingDirectory, name);
+
   if (await exists(target)) {
     warn(`Skipping ${base}: a skill named ${name} already exists`);
     return undefined;
   }
+
   try {
     await mkdir(target, { recursive: true });
     await writeFile(join(target, "SKILL.md"), clip(instructions));
@@ -67,10 +73,13 @@ async function stageOne(
       );
     }
     const files = references.filter((ref) => ref.type === "file" && NAME_RE.test(ref.name));
+
     if (files.length > 0) await mkdir(join(target, "references"), { recursive: true });
+
     for (const ref of files.slice(0, MAX_REFERENCES)) {
       try {
         const text = await source.content(`${base}/references/${ref.name}`);
+
         if (text !== undefined) await writeFile(join(target, "references", ref.name), clip(text));
       } catch (error) {
         warn(
@@ -91,14 +100,18 @@ export async function stageRepoSkills(
   stagingDirectory: string,
   warn: (message: string) => void = () => {},
 ): Promise<RepoSkillsResult> {
-  await cp(bundledDirectory, stagingDirectory, { recursive: true });
-  const names: string[] = [];
   const entries = (await source.directory(REPO_SKILLS_PATH)) ?? [];
   const candidates = entries.filter((entry) => entry.type === "dir" && NAME_RE.test(entry.name));
+
+  if (candidates.length === 0) return { directory: bundledDirectory, names: [] };
+
+  await cp(bundledDirectory, stagingDirectory, { recursive: true });
+  const names: string[] = [];
   for (const entry of candidates.slice(0, MAX_SKILLS)) {
     const base = `${REPO_SKILLS_PATH}/${entry.name}`;
     try {
       const name = await stageOne(source, stagingDirectory, base, warn);
+
       if (name !== undefined) names.push(name);
     } catch (error) {
       warn(`Skipping ${base}: ${error instanceof Error ? error.message : String(error)}`);

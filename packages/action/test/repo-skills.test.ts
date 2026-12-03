@@ -14,6 +14,7 @@ function source(files: Record<string, string>): RepoSkillSource {
       const children = new Map<string, string>();
       for (const file of Object.keys(files)) {
         if (!file.startsWith(prefix)) continue;
+
         const rest = file.slice(prefix.length);
         const [head] = rest.split("/");
         children.set(head!, rest.includes("/") ? "dir" : "file");
@@ -102,6 +103,7 @@ describe("stageRepoSkills robustness", () => {
         directory: base.directory,
         content: async (path) => {
           if (path.endsWith("big.md") || path.includes("/b/")) throw new Error("too large");
+
           return base.content(path);
         },
       },
@@ -124,6 +126,7 @@ describe("stageRepoSkills references listing", () => {
       {
         directory: async (path) => {
           if (path.endsWith("/a/references")) throw new Error("boom");
+
           return base.directory(path);
         },
         content: base.content,

@@ -24,15 +24,12 @@ const callSchema = z.object({
 const failureText = (error: unknown): string =>
   `Hammer tool failed: ${error instanceof Error ? error.message : String(error)}`;
 
-// Codex starts the MCP server itself, so the server cannot hold Hammer's live tool definitions: it
-// asks this loopback host for the tools of the conversation it serves and sends every call back
-// here. That keeps the per-shard files and diff, the budget wind-down and the tool progress events
-// exactly as the in-process backends see them.
 export async function startCodexToolHost(): Promise<CodexToolHost> {
   const token = randomBytes(24).toString("hex");
   const sessions = new Map<string, Map<string, ReviewerToolDefinition>>();
   const authorized = (header: string | undefined): boolean => {
     if (header === undefined) return false;
+
     const provided = Buffer.from(header.replace(/^Bearer\s+/i, ""));
     const expected = Buffer.from(token);
     return provided.length === expected.length && timingSafeEqual(provided, expected);
@@ -43,18 +40,22 @@ export async function startCodexToolHost(): Promise<CodexToolHost> {
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify(body));
     };
+
     if (!authorized(request.headers.authorization)) {
       send(401, { error: "unauthorized" });
       return;
     }
+
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     try {
       if (request.method === "GET" && url.pathname === "/tools") {
         const tools = sessions.get(url.searchParams.get("session") ?? "");
+
         if (tools === undefined) {
           send(404, { error: "unknown session" });
           return;
         }
+
         send(200, {
           tools: [...tools.values()].map((definition) => ({
             name: definition.name,
@@ -64,21 +65,26 @@ export async function startCodexToolHost(): Promise<CodexToolHost> {
         });
         return;
       }
+
       if (request.method === "POST" && url.pathname === "/call") {
         const chunks: Buffer[] = [];
         for await (const chunk of request) chunks.push(Buffer.from(chunk as Buffer));
         const parsed = callSchema.safeParse(
           JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"),
         );
+
         if (!parsed.success) {
           send(400, { error: "bad request" });
           return;
         }
+
         const definition = sessions.get(parsed.data.session)?.get(parsed.data.name);
+
         if (definition === undefined) {
           send(404, { error: "unknown tool" });
           return;
         }
+
         try {
           send(200, { text: toolText(await definition.execute(parsed.data.input)) });
         } catch (error) {
@@ -86,6 +92,7 @@ export async function startCodexToolHost(): Promise<CodexToolHost> {
         }
         return;
       }
+
       send(404, { error: "not found" });
     } catch (error) {
       send(500, { error: failureText(error) });
@@ -120,7 +127,10 @@ export async function startCodexToolHost(): Promise<CodexToolHost> {
     },
     async close() {
       sessions.clear();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
     },
   };
 }

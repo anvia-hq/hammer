@@ -116,4 +116,17 @@ describe("parseFingerprintMarker", () => {
       }),
     ).toEqual([]);
   });
+
+  it("does not let an unrelated finding with an empty suggestion block resolving a suggestion-less thread", () => {
+    const noSuggestion = thread("t1", {
+      body: formatFingerprintComment(fingerprints(path, "Old bug")),
+    });
+    expect(
+      selectThreadsToResolve({
+        ...base,
+        threads: [noSuggestion],
+        reported: [{ path, body: "New unrelated bug", suggestion: "" }],
+      }),
+    ).toEqual(["t1"]);
+  });
 });

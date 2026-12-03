@@ -64,6 +64,7 @@ describe("pull_request triggers", () => {
       });
 
       expect(decision.run).toBe(false);
+
       if (!decision.run) {
         expect(decision.reason).toBe("unsupported_action");
         expect(decision.message).toContain("pull_request_target");
@@ -79,6 +80,7 @@ describe("pull_request triggers", () => {
       });
 
       expect(decision.run).toBe(false);
+
       if (!decision.run) {
         expect(decision.reason).toBe("unsupported_action");
         expect(decision.message.length).toBeGreaterThan(0);
@@ -93,6 +95,7 @@ describe("pull_request triggers", () => {
       payload: pullRequestEvent({ draft: true }),
     });
     expect(skipped.run).toBe(false);
+
     if (!skipped.run) {
       expect(skipped.reason).toBe("draft_pull_request");
       expect(skipped.log).toMatch(/draft/i);
@@ -157,6 +160,7 @@ describe("issue_comment triggers", () => {
     });
 
     expect(decision.run).toBe(true);
+
     if (decision.run && decision.kind === "comment") {
       expect(decision.command).toBe("review focus on migrations");
     }
@@ -170,6 +174,7 @@ describe("issue_comment triggers", () => {
     });
 
     expect(decision.run).toBe(true);
+
     if (decision.run && decision.kind === "comment") {
       expect(decision.command).toBe("help");
       expect(decision.log).toMatch(/^\[hammer\] trigger: /);
@@ -195,6 +200,7 @@ describe("issue_comment triggers", () => {
       });
 
       expect(decision.run).toBe(false);
+
       if (!decision.run) {
         expect(decision.reason).toBe("unsupported_command");
         expect(decision.log).toMatch(/skip/i);
@@ -215,6 +221,7 @@ describe("issue_comment triggers", () => {
       });
 
       expect(decision.run).toBe(false);
+
       if (!decision.run) {
         expect(decision.reason).toBe("not_a_command");
         expect(decision.log).toMatch(/skip/i);
@@ -230,6 +237,7 @@ describe("issue_comment triggers", () => {
     });
 
     expect(decision.run).toBe(false);
+
     if (!decision.run) {
       expect(decision.reason).toBe("not_a_pull_request");
     }
@@ -243,6 +251,7 @@ describe("issue_comment triggers", () => {
     });
 
     expect(decision.run).toBe(false);
+
     if (!decision.run) {
       expect(decision.reason).toBe("unsupported_action");
     }
@@ -269,6 +278,7 @@ describe("issue_comment triggers", () => {
       });
 
       expect(decision.run).toBe(false);
+
       if (!decision.run) {
         expect(decision.reason).toBe("insufficient_permission");
         expect(decision.log).toMatch(/skip/i);
@@ -298,6 +308,7 @@ describe("issue_comment triggers", () => {
       });
 
       expect(decision.run).toBe(false);
+
       if (!decision.run) {
         expect(decision.reason).toBe("bot_sender");
       }
@@ -315,6 +326,7 @@ describe("issue_comment triggers", () => {
       getPermission: failing,
     });
     expect(onError.run).toBe(false);
+
     if (!onError.run) {
       expect(onError.reason).toBe("permission_check_failed");
     }
@@ -324,6 +336,7 @@ describe("issue_comment triggers", () => {
       payload: issueCommentEvent({ body: "/hammer review" }),
     });
     expect(withoutChecker.run).toBe(false);
+
     if (!withoutChecker.run) {
       expect(withoutChecker.reason).toBe("missing_permission_check");
     }
@@ -339,6 +352,7 @@ describe("other events", () => {
       });
 
       expect(decision.run).toBe(false);
+
       if (!decision.run) {
         expect(decision.reason).toBe("unsupported_event");
         expect(decision.log).toMatch(/skip/i);

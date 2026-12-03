@@ -6,6 +6,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function cancels(concurrency: unknown): boolean {
   if (!isRecord(concurrency)) return false;
+
   const value = concurrency["cancel-in-progress"];
   return value === true || (typeof value === "string" && value.includes("${{"));
 }
@@ -17,9 +18,14 @@ export function cancelsInProgress(workflow: string): boolean | undefined {
   } catch {
     return undefined;
   }
+
   if (!isRecord(parsed)) return undefined;
+
   if (cancels(parsed.concurrency)) return true;
+
   const jobs = parsed.jobs;
+
   if (!isRecord(jobs)) return undefined;
+
   return Object.values(jobs).some((job) => isRecord(job) && cancels(job.concurrency));
 }

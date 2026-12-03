@@ -34,6 +34,7 @@ export function createProgressReporter(options: ProgressReporterOptions): Progre
   const write = (): Promise<void> => {
     inflight = inflight.then(async () => {
       if (closed || failed) return;
+
       lastWrite = now();
       try {
         await options.write(renderProgressBody(state));
@@ -53,8 +54,11 @@ export function createProgressReporter(options: ProgressReporterOptions): Progre
     start: () => write(),
     onEvent(event) {
       if (closed || failed) return;
+
       state = applyProgressEvent(state, event);
+
       if (timer !== undefined) return;
+
       timer = setTimeout(
         () => {
           timer = undefined;
@@ -65,7 +69,9 @@ export function createProgressReporter(options: ProgressReporterOptions): Progre
     },
     async settle() {
       closed = true;
+
       if (timer !== undefined) clearTimeout(timer);
+
       timer = undefined;
       await inflight;
     },

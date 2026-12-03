@@ -55,4 +55,17 @@ describe("applyJudgement", () => {
   it("strips hidden markers from the prompt", () => {
     expect(buildJudgePrompt(threads)).not.toContain("hammer:fp");
   });
+
+  it("accepts fenced JSON, null notes, and overlong notes", async () => {
+    const longNote = "x".repeat(350);
+    const result = await applyJudgement({
+      threads,
+      runJudge: () =>
+        `Here is the result:\n\`\`\`json\n{"verdicts":[{"id":"t1","verdict":"fixed","note":null},{"id":"t2","verdict":"open","note":"${longNote}"}]}\n\`\`\``,
+    });
+    expect(result.judged).toHaveLength(2);
+    expect(result.judged[0]).toEqual({ id: "PRRT_a", fixed: true });
+    expect(result.judged[1]?.fixed).toBe(false);
+    expect(result.judged[1]?.note?.length).toBe(300);
+  });
 });

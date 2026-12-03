@@ -9,13 +9,12 @@ import {
   type CreateReviewPayload,
 } from "@anvia/hammer-core";
 import type {
-  ClaudeQueryFn,
-  CodexExecFn,
-  CodexExecParams,
   ReviewBackend,
   ReviewConversationOptions,
   ReviewPipelineInput,
 } from "@anvia/hammer-agents";
+import type { ClaudeQueryFn } from "@anvia/hammer-claude";
+import type { CodexExecFn, CodexExecParams } from "@anvia/hammer-codex";
 import { claudeSdkEnv, codexEnv, codexMcpEntry, runAction, type ActionRuntime } from "../src/run";
 import type { GitHubPort, IssueComment, PullRequest } from "../src/github";
 import { cleanup } from "../src/post";
@@ -265,7 +264,9 @@ describe("Action review flow", () => {
     const stub = (f: Awaited<ReturnType<typeof fixture>>) => {
       f.github.directory.mockImplementation(async (_o, _r, path) => {
         if (path === ".hammer/skills") return [{ name: "anything", type: "dir" }];
+
         if (path === ".hammer/skills/anything/references") return [];
+
         return undefined;
       });
       const original = f.github.content.getMockImplementation()!;
@@ -904,6 +905,7 @@ describe("Action claude-agent-sdk client", () => {
       createConversation: (options: ReviewConversationOptions) => ({
         turn: async () => {
           if (script.fail !== undefined) throw new Error(script.fail);
+
           const usage = { inputTokens: 7, outputTokens: 3, totalTokens: 10 };
           options.onUsage?.(usage);
           return { text: JSON.stringify(sdkBatch), usage };
@@ -1095,6 +1097,7 @@ async function findAuthFile(root: string): Promise<string | undefined> {
   const { readdir } = await import("node:fs/promises");
   for (const entry of await readdir(root)) {
     const candidate = join(root, entry, "codex-home", "auth.json");
+
     if (existsSync(candidate)) return candidate;
   }
   return undefined;
@@ -1218,7 +1221,9 @@ describe("Action codex client", () => {
         });
         discussion = ((await callResponse.json()) as { text: string }).text;
         const anonymous = await fetch(`${url}/tools?session=${session}`);
+
         if (anonymous.status === 401) rejected += 1;
+
         for (const line of codexLines(JSON.stringify(codexBatch))) yield line;
       })();
     };

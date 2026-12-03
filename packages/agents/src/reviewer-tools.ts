@@ -41,7 +41,9 @@ export interface ReviewerToolOptions {
 
 export function toolText(result: unknown): string {
   if (typeof result === "string") return result;
+
   if (result === undefined) return "";
+
   try {
     return JSON.stringify(result);
   } catch {
@@ -53,7 +55,9 @@ async function resolveDiscussion(
   discussion: PrDiscussionInput | DiscussionSource | undefined,
 ): Promise<PrDiscussionInput> {
   if (discussion === undefined) return {};
+
   if (typeof discussion === "function") return (await discussion()) ?? {};
+
   return discussion;
 }
 
@@ -82,8 +86,11 @@ export function buildReviewerToolDefinitions(
     run: () => Promise<T> | T,
   ): Promise<T | string> => {
     if (options.isNearBudget?.()) return WIND_DOWN_CALL;
+
     const key = `${name}:${JSON.stringify(args)}`;
+
     if (answered.has(key)) return REPEATED_CALL;
+
     answered.add(key);
     return run();
   };
@@ -145,7 +152,9 @@ export function buildReviewerToolDefinitions(
     execute: async (args) => {
       const range = args.startLine === undefined ? "" : `${args.startLine}-${args.endLine ?? ""}`;
       options.onToolCall?.("read_diff", range);
+
       if (options.isNearBudget?.()) return WIND_DOWN_CALL;
+
       return diff.read(args.startLine, args.endLine);
     },
   });

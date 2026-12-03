@@ -22,8 +22,8 @@ import { runSinglePassReview, type SinglePassRunOptions } from "./run";
 import type { SkillSet } from "./skills";
 import { findChangeLeads } from "./leads";
 import { shardFiles } from "./shard";
-import { applyJudgement, JUDGE_INSTRUCTIONS, type OpenThread } from "./judge";
-import { applyVerification, VERIFICATION_INSTRUCTIONS } from "./verify";
+import { applyJudgement, JUDGE_INSTRUCTIONS, JudgeResultSchema, type OpenThread } from "./judge";
+import { applyVerification, VERIFICATION_INSTRUCTIONS, VerificationResultSchema } from "./verify";
 
 const VERIFY_MAX_TURNS = 15;
 const VERIFY_TIME_LIMIT_MS = 240_000;
@@ -73,8 +73,9 @@ const TURN_MARGIN = 3;
 function buildDiffContext(findings: Array<{ path: string }>, files: PullFileEntry[]): string {
   const paths = new Set(findings.map((finding) => finding.path));
   const text = files
-    .filter((file) => paths.has(file.filename) && file.patch)
-    .map((file) => `### ${file.filename}\n${file.patch}`)
+    .flatMap((file) =>
+      paths.has(file.filename) && file.patch ? [`### ${file.filename}\n${file.patch}`] : [],
+    )
     .join("\n\n");
   return text.slice(0, MAX_VERIFY_DIFF_CHARS);
 }
@@ -85,12 +86,23 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
       input.onEvent?.(event);
     } catch {}
   };
-  const budget = createBudget({
+  const budgetOptions: Parameters<typeof createBudget>[0] = {
     maxTurns: input.config.max_turns,
-    ...(input.config.max_tokens !== undefined ? { maxTokens: input.config.max_tokens } : {}),
-    ...(input.config.max_cost_usd !== undefined ? { maxCostUsd: input.config.max_cost_usd } : {}),
-    ...(input.pricing ? { pricing: input.pricing } : {}),
-  });
+  };
+
+  if (input.config.max_tokens !== undefined) {
+    budgetOptions.maxTokens = input.config.max_tokens;
+  }
+
+  if (input.config.max_cost_usd !== undefined) {
+    budgetOptions.maxCostUsd = input.config.max_cost_usd;
+  }
+
+  if (input.pricing) {
+    budgetOptions.pricing = input.pricing;
+  }
+
+  const budget = createBudget(budgetOptions);
   let verifyDeadline: number | undefined;
   const upstream = input.model as Partial<StreamingCompletionModel> | undefined;
   const record = (usage: { inputTokens: number; outputTokens: number }): void => {
@@ -103,10 +115,6 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
     const { tokens, costUsd } = budget.summary();
     emit({ type: "turn", tokens, costUsd });
   };
-  // Anthropic binds a signed thinking block to the tools/tool_choice shape of the turn
-  // that created it, so wind-down must never change the request mid-conversation. Instead
-  // the budget state below is surfaced to reviewer tools (see isNearBudget), which return a
-  // wind-down message and skip the real work, while the request itself stays untouched.
   const createRunner = (softTurns: number, reviewing: boolean) => {
     let finalizing = false;
     let lastHistory: Message[] = [];
@@ -115,6 +123,7 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
     const turnMargin = Math.min(TURN_MARGIN, Math.floor(budget.maxTurns / 4));
     const startGuard = (): void => {
       if (!finalizing && !budget.canStartBatch().ok) throw new Error("Review budget reached.");
+
       if (verifyDeadline !== undefined && Date.now() > verifyDeadline)
         throw new Error("Verification time limit reached.");
     };
@@ -140,47 +149,57 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
         (reviewing && calls >= budget.maxTurns - turnMargin);
     };
     const source = input.model;
-    const model: CompletionModel | undefined = source
-      ? {
-          provider: source.provider,
-          modelId: source.modelId,
-          capabilities: source.capabilities,
-          ...(source.controls ? { controls: source.controls } : {}),
-          async completion(request, options) {
-            lastHistory = request.chatHistory;
-            trackWindDown();
-            const response = await source.completion(request, guarded(options));
-            record(response.usage);
-            return response;
-          },
-          ...(upstream?.streamCompletion
-            ? {
-                async *streamCompletion(
-                  request: Parameters<CompletionModel["completion"]>[0],
-                  options?: Parameters<CompletionModel["completion"]>[1],
-                ) {
-                  if (!finalizing && !budget.canStartBatch().ok)
-                    throw new Error("Review budget reached.");
-                  lastHistory = request.chatHistory;
-                  trackWindDown();
-                  const idle = createIdleSignal(STREAM_IDLE_MS, options?.abortSignal);
-                  try {
-                    for await (const event of upstream.streamCompletion!(request, {
-                      ...options,
-                      abortSignal: idle.signal,
-                    })) {
-                      idle.touch();
-                      if (event.type === "final") record(event.response.usage);
-                      yield event;
-                    }
-                  } finally {
-                    idle.clear();
-                  }
-                },
-              }
-            : {}),
-        }
-      : undefined;
+    let model: CompletionModel | undefined;
+
+    if (source) {
+      const wrapped: { -readonly [K in keyof CompletionModel]: CompletionModel[K] } & {
+        streamCompletion?: StreamingCompletionModel["streamCompletion"];
+      } = {
+        provider: source.provider,
+        modelId: source.modelId,
+        capabilities: source.capabilities,
+        async completion(request, options) {
+          lastHistory = request.chatHistory;
+          trackWindDown();
+          const response = await source.completion(request, guarded(options));
+          record(response.usage);
+          return response;
+        },
+      };
+
+      if (source.controls) {
+        wrapped.controls = source.controls;
+      }
+
+      if (upstream?.streamCompletion) {
+        wrapped.streamCompletion = async function* (
+          request: Parameters<CompletionModel["completion"]>[0],
+          options?: Parameters<CompletionModel["completion"]>[1],
+        ) {
+          lastHistory = request.chatHistory;
+          startGuard();
+          trackWindDown();
+          const idle = createIdleSignal(STREAM_IDLE_MS, options?.abortSignal);
+          try {
+            for await (const event of upstream.streamCompletion!(request, {
+              ...options,
+              abortSignal: idle.signal,
+            })) {
+              idle.touch();
+
+              if (event.type === "final") record(event.response.usage);
+
+              yield event;
+            }
+          } finally {
+            idle.clear();
+          }
+        };
+      }
+
+      model = wrapped;
+    }
+
     const backend: ReviewBackend | undefined =
       input.backend ??
       (model === undefined
@@ -223,63 +242,101 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
     shardNote: string | undefined,
   ): Promise<ShardReview> => {
     if (!budget.canStartBatch().ok) return { ok: false, error: "Review budget reached." };
+
     const diff = buildPrDiff(shardFilesList, input.fileContents);
     const runner = createRunner(
       SOFT_TURNS + 2 * Math.ceil(diff.totalLines / DIFF_PAGE_LINES),
       true,
     );
     const changeLeads = await findChangeLeads(shardFilesList, input.checkoutRoot);
-    const outcome = await runSinglePassReview(
-      {
-        ...input,
-        files: shardFilesList,
-        ...(changeLeads !== "" ? { changeLeads } : {}),
-        priorFindings: context,
-        resolvedFindings: resolvedContext,
-        ...(shardNote ? { shardNote } : {}),
-        model: input.modelRef,
-        ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
-      },
-      {
-        ...(runner.backend ? { backend: runner.backend } : {}),
-        ...(runner.model ? { model: runner.model } : {}),
-        checkoutRoot: input.checkoutRoot,
-        files: shardFilesList,
-        diff,
-        ...(input.pr ? { pr: input.pr } : {}),
-        discussion: input.discussion ?? {},
-        maxTurns: budget.maxTurns,
-        startGuard: runner.startGuard,
-        onUsage: runner.recordTurn,
-        ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
-        onToolCall: (name, detail) => emit({ type: "tool", name, detail }),
-        onText: (kind, text) => emit({ type: "text", kind, text }),
-        ...(input.skills ? { skills: input.skills } : {}),
-        isNearBudget: runner.isNearBudget,
-        getHistory: runner.getHistory,
-        beginFinalize: runner.beginFinalize,
-      },
-    );
+    const passInput: Parameters<typeof runSinglePassReview>[0] = {
+      ...input,
+      files: shardFilesList,
+      priorFindings: context,
+      resolvedFindings: resolvedContext,
+      model: input.modelRef,
+    };
+
+    if (changeLeads !== "") {
+      passInput.changeLeads = changeLeads;
+    }
+
+    if (shardNote) {
+      passInput.shardNote = shardNote;
+    }
+
+    if (input.baseUrl) {
+      passInput.baseUrl = input.baseUrl;
+    }
+
+    const passOptions: Parameters<typeof runSinglePassReview>[1] = {
+      checkoutRoot: input.checkoutRoot,
+      files: shardFilesList,
+      diff,
+      discussion: input.discussion ?? {},
+      maxTurns: budget.maxTurns,
+      startGuard: runner.startGuard,
+      onUsage: runner.recordTurn,
+      onToolCall: (name, detail) => emit({ type: "tool", name, detail }),
+      onText: (kind, text) => emit({ type: "text", kind, text }),
+      isNearBudget: runner.isNearBudget,
+      getHistory: runner.getHistory,
+      beginFinalize: runner.beginFinalize,
+    };
+
+    if (runner.backend) {
+      passOptions.backend = runner.backend;
+    }
+
+    if (runner.model) {
+      passOptions.model = runner.model;
+    }
+
+    if (input.pr) {
+      passOptions.pr = input.pr;
+    }
+
+    if (input.reasoningEffort) {
+      passOptions.reasoningEffort = input.reasoningEffort;
+    }
+
+    if (input.skills) {
+      passOptions.skills = input.skills;
+    }
+
+    const outcome = await runSinglePassReview(passInput, passOptions);
     runner.endFinalize();
+
     if (outcome.ok) {
       const succeeding: ShardReview = { ok: true, batch: outcome.batch };
+
       if (outcome.partial === true) succeeding.partial = true;
+
       if (outcome.note !== undefined) succeeding.note = outcome.note;
+
       if (outcome.finishReason !== undefined) succeeding.finishReason = outcome.finishReason;
+
       if (outcome.outputChars !== undefined) succeeding.outputChars = outcome.outputChars;
+
       return succeeding;
     }
+
     const failing: ShardReview = {
       ok: false,
       error: outcome.issues.map((issue) => issue.message).join("; "),
     };
+
     if (outcome.finishReason !== undefined) failing.finishReason = outcome.finishReason;
+
     if (outcome.outputChars !== undefined) failing.outputChars = outcome.outputChars;
+
     if (outcome.repairAttempted === true) failing.repairAttempted = true;
+
     return failing;
   };
   let review: ShardReview;
   const failedShardFiles: Array<{ path: string; reason: string }> = [];
+
   if (sharding.shards.length <= 1) {
     review = await reviewShard(input.files, undefined);
   } else {
@@ -298,6 +355,7 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
     const good = results.flatMap((result) => (result.ok ? [result] : []));
     results.forEach((result, index) => {
       if (result.ok) return;
+
       for (const file of sharding.shards[index] ?? [])
         failedShardFiles.push({
           path: file.filename,
@@ -305,16 +363,23 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
         });
     });
     const firstFailure = results.find((result) => !result.ok);
+
     if (good.length === 0 && firstFailure !== undefined) {
       review = firstFailure;
     } else {
-      const notes = [
-        ...(failedShardFiles.length > 0
-          ? [`${results.length - good.length} of ${total} review shards failed`]
-          : []),
-        ...good.flatMap((result) => (result.note !== undefined ? [result.note] : [])),
-      ];
-      review = {
+      const notes: string[] = [];
+
+      if (failedShardFiles.length > 0) {
+        notes.push(`${results.length - good.length} of ${total} review shards failed`);
+      }
+
+      for (const result of good) {
+        if (result.note !== undefined) {
+          notes.push(result.note);
+        }
+      }
+
+      const mergedReview: ShardReview = {
         ok: true,
         batch: {
           summary: good
@@ -325,32 +390,59 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
           findings: good.flatMap((result) => result.batch.findings),
           generalNotes: good.flatMap((result) => result.batch.generalNotes).slice(0, 5),
         },
-        ...(failedShardFiles.length > 0 || good.some((result) => result.partial === true)
-          ? { partial: true }
-          : {}),
-        ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
       };
+
+      if (failedShardFiles.length > 0 || good.some((result) => result.partial === true)) {
+        mergedReview.partial = true;
+      }
+
+      if (notes.length > 0) {
+        mergedReview.note = notes.join("; ");
+      }
+
+      review = mergedReview;
     }
   }
+
   if (review.ok) {
-    emit({
+    const event: Extract<Parameters<ReviewEventSink>[0], { type: "review_end" }> = {
       type: "review_end",
       ok: true,
       findings: review.batch.findings.length,
-      ...(review.partial === true ? { partial: true as const } : {}),
-      ...(review.finishReason !== undefined ? { finishReason: review.finishReason } : {}),
-      ...(review.outputChars !== undefined ? { outputChars: review.outputChars } : {}),
-    });
+    };
+
+    if (review.partial === true) {
+      event.partial = true;
+    }
+
+    if (review.finishReason !== undefined) {
+      event.finishReason = review.finishReason;
+    }
+
+    if (review.outputChars !== undefined) {
+      event.outputChars = review.outputChars;
+    }
+
+    emit(event);
   } else {
-    emit({
+    const event: Extract<Parameters<ReviewEventSink>[0], { type: "review_end" }> = {
       type: "review_end",
       ok: false,
       findings: 0,
       error: review.error,
-      ...(review.finishReason !== undefined ? { finishReason: review.finishReason } : {}),
-      ...(review.outputChars !== undefined ? { outputChars: review.outputChars } : {}),
-    });
+    };
+
+    if (review.finishReason !== undefined) {
+      event.finishReason = review.finishReason;
+    }
+
+    if (review.outputChars !== undefined) {
+      event.outputChars = review.outputChars;
+    }
+
+    emit(event);
   }
+
   const verifyRunner = createRunner(0, false);
   const isNearBudget = verifyRunner.isNearBudget;
   const merged = {
@@ -361,8 +453,11 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
     partial: !review.ok || (review.ok && review.partial === true),
   };
   const verifying = input.config.verify && merged.findings.length > 0;
+
   if (verifying) verifyDeadline = Date.now() + VERIFY_TIME_LIMIT_MS;
+
   if (verifying) emit({ type: "verify_start", findings: merged.findings.length });
+
   const verification = await applyVerification({
     findings: merged.findings,
     diffContext: buildDiffContext(merged.findings, input.files),
@@ -372,7 +467,8 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
     runVerifier: async (prompt) => {
       if (verifyRunner.backend === undefined)
         throw new Error("No model adapter is available for verification.");
-      const verifier = verifyRunner.backend.createConversation({
+
+      const verifierOptions: Parameters<ReviewBackend["createConversation"]>[0] = {
         instructions: VERIFICATION_INSTRUCTIONS,
         tools: buildReviewerToolDefinitions({
           checkoutRoot: input.checkoutRoot,
@@ -385,26 +481,42 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
         }),
         maxTurns: Math.min(input.config.max_turns, VERIFY_MAX_TURNS),
         maxTokens: 4096,
+        outputSchema: VerificationResultSchema,
         startGuard: verifyRunner.startGuard,
         onUsage: verifyRunner.recordTurn,
-        ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
-      });
+      };
+
+      if (input.reasoningEffort) {
+        verifierOptions.reasoningEffort = input.reasoningEffort;
+      }
+
+      const verifier = verifyRunner.backend.createConversation(verifierOptions);
       const outcome = await verifier.turn(prompt);
+
       if (outcome === null) throw new Error("Verification did not finish.");
+
       return outcome.text;
     },
   });
-  if (verifying)
-    emit({
+
+  if (verifying) {
+    const verifyEndEvent: Extract<Parameters<ReviewEventSink>[0], { type: "verify_end" }> = {
       type: "verify_end",
       kept: verification.findings.length,
       dropped: verification.dropped.length,
-      ...(verification.status === "unverified"
-        ? { unverified: verification.note ?? "no reason given" }
-        : {}),
-    });
+    };
+
+    if (verification.status === "unverified") {
+      verifyEndEvent.unverified = verification.note ?? "no reason given";
+    }
+
+    emit(verifyEndEvent);
+  }
+
   const judgeable = review.ok && review.partial !== true && (input.openThreads ?? []).length > 0;
+
   if (judgeable) verifyDeadline = Date.now() + VERIFY_TIME_LIMIT_MS;
+
   const judgement = await applyJudgement({
     threads: judgeable ? (input.openThreads ?? []) : [],
     diffContext: buildDiffContext(input.openThreads ?? [], input.files),
@@ -412,7 +524,8 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
     runJudge: async (prompt) => {
       if (verifyRunner.backend === undefined)
         throw new Error("No model adapter is available for thread judging.");
-      const judge = verifyRunner.backend.createConversation({
+
+      const judgeOptions: Parameters<ReviewBackend["createConversation"]>[0] = {
         instructions: JUDGE_INSTRUCTIONS,
         tools: buildReviewerToolDefinitions({
           checkoutRoot: input.checkoutRoot,
@@ -425,12 +538,20 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
         }),
         maxTurns: Math.min(input.config.max_turns, VERIFY_MAX_TURNS),
         maxTokens: 4096,
+        outputSchema: JudgeResultSchema,
         startGuard: verifyRunner.startGuard,
         onUsage: verifyRunner.recordTurn,
-        ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
-      });
+      };
+
+      if (input.reasoningEffort) {
+        judgeOptions.reasoningEffort = input.reasoningEffort;
+      }
+
+      const judge = verifyRunner.backend.createConversation(judgeOptions);
       const outcome = await judge.turn(prompt);
+
       if (outcome === null) throw new Error("Thread judging did not finish.");
+
       return outcome.text;
     },
   });
@@ -450,6 +571,7 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
   const lowConfidence = validated.dropped.filter(
     (entry) => entry.reason === "low_confidence",
   ).length;
+
   if (belowSeverity + lowConfidence + deduped.duplicates.length > 0)
     emit({
       type: "filtered",
@@ -457,48 +579,75 @@ export async function runReviewPipeline(input: ReviewPipelineInput) {
       lowConfidence,
       duplicates: deduped.duplicates.length,
     });
+
   const findings = [...validated.inline, ...validated.single]
     .map((entry) => entry.finding)
     .concat(validated.generalNotes.map((entry) => entry.finding));
+  const inlineKept = validated.inline.filter((entry) => kept.has(entry.finding));
+  const singleKept = validated.single.filter((entry) => kept.has(entry.finding));
+  const generalNotes = [
+    ...merged.generalNotes,
+    ...validated.generalNotes.map(
+      ({ finding }) => `${finding.path}:${finding.line}: ${finding.body}`,
+    ),
+  ];
   emit({
     type: "done",
-    inline: validated.inline.length + validated.single.length,
-    notes: validated.generalNotes.length,
+    inline: inlineKept.length + singleKept.length,
+    notes: generalNotes.length,
   });
+  const optionalFields: {
+    reviewError?: string;
+    repairAttempted?: true;
+    reviewNote?: string;
+    finishReason?: string;
+    outputChars?: number;
+    judgementNote?: string;
+    notReviewed?: Array<{ path: string; reason: string }>;
+  } = {};
+
+  if (!review.ok) {
+    optionalFields.reviewError = review.error.slice(0, 1000);
+
+    if (review.repairAttempted === true) {
+      optionalFields.repairAttempted = true;
+    }
+  } else if (review.partial === true && review.note !== undefined) {
+    optionalFields.reviewNote = review.note;
+  }
+
+  if (review.finishReason !== undefined) {
+    optionalFields.finishReason = review.finishReason;
+  }
+
+  if (review.outputChars !== undefined) {
+    optionalFields.outputChars = review.outputChars;
+  }
+
+  if (judgement.note !== undefined) {
+    optionalFields.judgementNote = judgement.note;
+  }
+
+  if (failedShardFiles.length > 0) {
+    optionalFields.notReviewed = failedShardFiles;
+  }
+
   return {
     summary: merged.summaries.join(" "),
     changes: merged.changes,
     ...validated,
     findings,
-    inline: validated.inline.filter((entry) => kept.has(entry.finding)),
-    single: validated.single.filter((entry) => kept.has(entry.finding)),
-    generalNotes: [
-      ...merged.generalNotes,
-      ...validated.generalNotes.map(
-        ({ finding }) => `${finding.path}:${finding.line}: ${finding.body}`,
-      ),
-    ],
+    inline: inlineKept,
+    single: singleKept,
+    generalNotes,
     usage: budget.summary(),
     partial: merged.partial || budget.summary().partial,
     failed: !review.ok && review.error !== "Review budget reached.",
     unverified: verification.status === "unverified",
-    ...(review.ok ? {} : { reviewError: review.error.slice(0, 1000) }),
-    ...(!review.ok && review.repairAttempted === true ? { repairAttempted: true as const } : {}),
-    ...(review.ok && review.partial === true && review.note !== undefined
-      ? { reviewNote: review.note }
-      : {}),
-    ...((review.ok && review.finishReason !== undefined) ||
-    (!review.ok && review.finishReason !== undefined)
-      ? { finishReason: review.finishReason }
-      : {}),
-    ...((review.ok && review.outputChars !== undefined) ||
-    (!review.ok && review.outputChars !== undefined)
-      ? { outputChars: review.outputChars }
-      : {}),
     duplicates: deduped.duplicates.length,
     judgements: judgement.judged,
-    ...(failedShardFiles.length > 0 ? { notReviewed: failedShardFiles } : {}),
     shards: sharding.shards.length,
+    ...optionalFields,
   };
 }
 export type ReviewPipelineResult = Awaited<ReturnType<typeof runReviewPipeline>>;

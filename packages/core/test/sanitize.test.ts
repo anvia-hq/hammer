@@ -149,4 +149,38 @@ describe("sanitizeComment", () => {
     expect(text).not.toContain("<b>");
     expect(text).toContain("[redacted]");
   });
+
+  it("blocks nested HTML/markdown reconstitution, GFM parens/quotes, and reference links", () => {
+    expect(sanitizeComment('<im<b>g src="https://evil.example/p.png">')).not.toContain("<img");
+    expect(sanitizeComment("!<b>[t](https://github.com/octo/hello/raw/main/x.png)")).not.toContain(
+      "![t]",
+    );
+    expect(sanitizeComment("<!<b>-- hammer:fp=a,b --<b>>")).not.toContain("<!--");
+    expect(sanitizeComment("![t](https://evil.example/p(1).png)")).toBe("");
+    expect(sanitizeComment("[click](https://evil.example/x 'title')")).toBe("click");
+    expect(sanitizeComment("![t][1]\n\n[1]: https://evil.example/pixel.png")).not.toContain(
+      "evil.example",
+    );
+  });
+
+  it("keeps total length within MAX_COMMENT_CHARS even with hundreds of unclosed <details>", () => {
+    const text = sanitizeComment("<details>".repeat(500));
+    expect(text.length).toBeLessThanOrEqual(MAX_COMMENT_CHARS);
+  });
+
+  it("respects custom serverUrl for GHES links", () => {
+    const kept = sanitizeForPosting("[pr](https://github.corp.example/octo/hello/pull/1)", {
+      owner: "octo",
+      repo: "hello",
+      serverUrl: "https://github.corp.example",
+    });
+    expect(kept).toBe("[pr](https://github.corp.example/octo/hello/pull/1)");
+  });
+
+  it("handles deeply nested tags and unclosed long links without backtracking", () => {
+    const deep = `${"<im<b>".repeat(12)}g src="https://evil.example/p.png"${">".repeat(12)}`;
+    expect(sanitizeComment(deep)).not.toContain("<img");
+    const unclosed = `[a](https://github.com/o/r/blob/main/${"a".repeat(60)} and more text`;
+    expect(sanitizeComment(unclosed)).toBe(unclosed);
+  });
 });

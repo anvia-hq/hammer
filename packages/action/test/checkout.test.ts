@@ -19,19 +19,21 @@ async function archive(
   entries: Array<{ name: string; content?: string; type?: "file" | "symlink"; linkname?: string }>,
 ): Promise<Buffer> {
   const tar = pack();
-  for (const entry of entries)
-    tar.entry(
-      {
-        name: entry.name,
-        type: entry.type ?? "file",
-        ...(entry.linkname ? { linkname: entry.linkname } : {}),
-      },
-      entry.content ?? "",
-    );
+  for (const entry of entries) {
+    const header: { name: string; type: "file" | "symlink"; linkname?: string } = {
+      name: entry.name,
+      type: entry.type ?? "file",
+    };
+
+    if (entry.linkname) header.linkname = entry.linkname;
+
+    tar.entry(header, entry.content ?? "");
+  }
   tar.finalize();
   const chunks: Buffer[] = [];
   for await (const chunk of tar) {
     if (!Buffer.isBuffer(chunk)) throw new Error("Invalid tar chunk");
+
     chunks.push(chunk);
   }
   return gzipSync(Buffer.concat(chunks));

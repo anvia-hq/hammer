@@ -48,10 +48,17 @@ function toIssues(error: z.ZodError): BatchValidationIssue[] {
   }));
 }
 
-// Models without native JSON-schema output often wrap the object in a code fence or a sentence.
+function stripOuterFence(text: string): string {
+  const trimmed = text.trim();
+
+  if (!trimmed.startsWith("```")) return trimmed;
+
+  const withoutOpen = trimmed.replace(/^```(?:json)?[ \t]*\r?\n?/i, "");
+  return withoutOpen.replace(/\r?\n?```\s*$/, "").trim();
+}
+
 function extractJsonObject(text: string): string {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
-  const body = (fenced?.[1] ?? text).trim();
+  const body = stripOuterFence(text);
   const start = body.indexOf("{");
   const end = body.lastIndexOf("}");
   return start >= 0 && end > start ? body.slice(start, end + 1) : body;
@@ -75,15 +82,17 @@ function clipAll(value: unknown, max: number): unknown {
   return Array.isArray(value) ? value.map((entry) => clip(entry, max)) : value;
 }
 
-const SEVERITY_RANK: Record<string, number> = { high: 0, medium: 1, low: 2, nit: 3 };
+const SEVERITY_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 };
 
 function severityRank(finding: unknown): number {
   if (!isRecord(finding) || typeof finding.severity !== "string") return 4;
+
   return SEVERITY_RANK[finding.severity] ?? 4;
 }
 
 function capFindings(findings: unknown[], max: number): unknown[] {
   if (findings.length <= max) return findings;
+
   return findings
     .map((finding, index) => ({ finding, index }))
     .sort((a, b) => severityRank(a.finding) - severityRank(b.finding) || a.index - b.index)
@@ -96,34 +105,43 @@ function capList(value: unknown, max: number): unknown {
   return Array.isArray(value) ? value.slice(0, max) : value;
 }
 
-// A model that runs a few characters over a text limit should not cost the whole review.
+function trimFinding(finding: unknown): unknown {
+  if (!isRecord(finding)) return finding;
+
+  const trimmed: Record<string, unknown> = {
+    ...finding,
+    title: clip(finding.title, 120),
+    body: clip(finding.body, 1500),
+  };
+
+  if (finding.details !== undefined) trimmed["details"] = clip(finding.details, 1200);
+
+  return trimmed;
+}
+
 function trimOverlong(candidate: unknown): unknown {
   if (!isRecord(candidate)) return candidate;
+
   const findings = Array.isArray(candidate.findings)
-    ? capFindings(candidate.findings, 25).map((finding: unknown) =>
-        isRecord(finding)
-          ? {
-              ...finding,
-              title: clip(finding.title, 120),
-              body: clip(finding.body, 1500),
-              ...(finding.details !== undefined ? { details: clip(finding.details, 1200) } : {}),
-            }
-          : finding,
-      )
+    ? capFindings(candidate.findings, 25).map(trimFinding)
     : candidate.findings;
-  return {
+  const trimmed: Record<string, unknown> = {
     ...candidate,
     summary: clip(candidate.summary, 600),
-    ...(candidate.changes !== undefined
-      ? { changes: clipAll(capList(candidate.changes, 6), 160) }
-      : {}),
     findings,
     generalNotes: clipAll(capList(candidate.generalNotes, 5), 300),
   };
+
+  if (candidate.changes !== undefined) {
+    trimmed["changes"] = clipAll(capList(candidate.changes, 6), 160);
+  }
+
+  return trimmed;
 }
 
 export function validateBatchOutput(raw: unknown): BatchValidationResult {
   let candidate: unknown = raw;
+
   if (typeof raw === "string") {
     try {
       candidate = JSON.parse(raw);
@@ -135,8 +153,11 @@ export function validateBatchOutput(raw: unknown): BatchValidationResult {
       }
     }
   }
+
   const parsed = ReviewBatchSchema.safeParse(trimOverlong(candidate));
+
   if (parsed.success) return { ok: true, value: parsed.data };
+
   return { ok: false, issues: toIssues(parsed.error) };
 }
 
@@ -147,8 +168,7 @@ export interface SalvagedReviewBatch {
 }
 
 function stripFence(text: string): string {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
-  return fenced?.[1] !== undefined ? fenced[1] : text;
+  return stripOuterFence(text);
 }
 
 function scanBalancedEnd(text: string, start: number): number {
@@ -157,20 +177,26 @@ function scanBalancedEnd(text: string, start: number): number {
   let escaped = false;
   for (let i = start; i < text.length; i += 1) {
     const char = text[i];
+
     if (inString) {
       if (escaped) escaped = false;
       else if (char === "\\") escaped = true;
       else if (char === '"') inString = false;
+
       continue;
     }
+
     if (char === '"') {
       inString = true;
       continue;
     }
+
     if (char === "{" || char === "[") depth += 1;
     else if (char === "}" || char === "]") {
       depth -= 1;
+
       if (depth === 0) return i;
+
       if (depth < 0) return -1;
     }
   }
@@ -178,7 +204,6 @@ function scanBalancedEnd(text: string, start: number): number {
 }
 
 function completeBrackets(prefix: string): string | null {
-  let depth = 0;
   let inString = false;
   let escaped = false;
   const closers: string[] = [];
@@ -187,30 +212,35 @@ function completeBrackets(prefix: string): string | null {
       if (escaped) escaped = false;
       else if (char === "\\") escaped = true;
       else if (char === '"') inString = false;
+
       continue;
     }
+
     if (char === '"') inString = true;
     else if (char === "{") {
-      depth += 1;
       closers.push("}");
     } else if (char === "[") {
-      depth += 1;
       closers.push("]");
     } else if (char === "}" || char === "]") {
       if (closers.pop() === undefined) return null;
-      depth -= 1;
     }
   }
+
   if (inString || escaped) return null;
+
   return prefix + closers.reverse().join("");
 }
 
 function salvageFindingsPrefix(raw: string): unknown[] | null {
   const marker = '"findings"';
   const key = raw.indexOf(marker);
+
   if (key < 0) return null;
+
   const bracket = raw.indexOf("[", key + marker.length);
+
   if (bracket < 0) return null;
+
   let depth = 0;
   let inString = false;
   let escaped = false;
@@ -218,33 +248,39 @@ function salvageFindingsPrefix(raw: string): unknown[] | null {
   const entries: string[] = [];
   for (let i = bracket; i < raw.length; i += 1) {
     const char = raw[i];
+
     if (inString) {
       if (escaped) escaped = false;
       else if (char === "\\") escaped = true;
       else if (char === '"') inString = false;
+
       continue;
     }
+
     if (char === '"') {
       inString = true;
       continue;
     }
+
     if (char === "{") {
       if (depth === 0) entryStart = i;
+
       depth += 1;
       continue;
     }
+
     if (char === "}") {
       depth -= 1;
+
       if (depth === 0 && entryStart >= 0) {
         entries.push(raw.slice(entryStart, i + 1));
         entryStart = -1;
       }
+
       continue;
     }
-    if (char === "[") {
-      continue;
-    }
-    if (char === "]") {
+
+    if (char === "[" || char === "]") {
       continue;
     }
   }
@@ -262,45 +298,59 @@ function salvageFindingsPrefix(raw: string): unknown[] | null {
 export function salvageTruncatedReview(text: string): SalvagedReviewBatch | null {
   const body = stripFence(text).trim();
   const start = body.indexOf("{");
+
   if (start < 0) return null;
+
   const fullEnd = scanBalancedEnd(body, start);
+
   if (fullEnd > start) {
     try {
       const parsedFull: unknown = JSON.parse(body.slice(start, fullEnd + 1));
+
       if (isRecord(parsedFull) && Array.isArray(parsedFull["findings"])) {
         if (validateBatchOutput(parsedFull).ok) return null;
       }
-    } catch {
-      // Fall through to prefix salvage below.
-    }
+    } catch {}
   }
+
   const findings = salvageFindingsPrefix(body);
+
   if (findings === null || findings.length === 0) return null;
+
   let summary = "Partial review (output was cut off before the model finished).";
   let changes: string[] | undefined;
   let generalNotes: string[] = [];
   const headKey = body.indexOf('"findings"');
+
   if (headKey > start) {
     const headPrefix = body.slice(start, headKey).replace(/[\s,]+$/, "");
     const headText = `${headPrefix}, "findings": [], "generalNotes": []}`;
     const completed = completeBrackets(headText);
+
     if (completed !== null) {
       try {
         const parsedHead: unknown = JSON.parse(completed);
+
         if (isRecord(parsedHead)) {
           const headSummary = clip(parsedHead["summary"], 600);
+
           if (typeof headSummary === "string") summary = headSummary;
+
           if (parsedHead["changes"] !== undefined && Array.isArray(parsedHead["changes"])) {
             const clipped = clipAll((parsedHead["changes"] as unknown[]).slice(0, 6), 160);
+
             if (Array.isArray(clipped)) {
               const strings = (clipped as unknown[]).filter(
                 (entry): entry is string => typeof entry === "string",
               );
+
               if (strings.length > 0) changes = strings;
             }
           }
+
           if (Array.isArray(parsedHead["generalNotes"])) {
             const clipped = clipAll((parsedHead["generalNotes"] as unknown[]).slice(0, 5), 300);
+
             if (Array.isArray(clipped)) {
               generalNotes = (clipped as unknown[]).filter(
                 (entry): entry is string => typeof entry === "string",
@@ -308,25 +358,29 @@ export function salvageTruncatedReview(text: string): SalvagedReviewBatch | null
             }
           }
         }
-      } catch {
-        // Keep the fallback summary when the header does not parse.
-      }
+      } catch {}
     }
   }
+
   const batch: ReviewBatch = {
     summary,
     findings: [],
     generalNotes,
-    ...(changes !== undefined ? { changes } : {}),
   };
+
+  if (changes !== undefined) batch.changes = changes;
+
   let droppedCount = 0;
-  for (const entry of findings.slice(0, 25)) {
-    const trimmed = trimOverlong(entry);
+  for (const entry of capFindings(findings, 25)) {
+    const trimmed = trimFinding(entry);
     const result = FindingSchema.safeParse(trimmed);
+
     if (result.success) batch.findings.push(result.data);
     else droppedCount += 1;
   }
+
   if (batch.findings.length === 0) return null;
+
   return { batch, salvagedCount: batch.findings.length, droppedCount };
 }
 
@@ -362,10 +416,13 @@ export async function runWithRepair(options: RunWithRepairOptions): Promise<RunW
       return { ok: false, error: "generate_failed", issues: [{ path: "(generate)", message }] };
     }
     const result = validate(raw);
+
     if (result.ok) return { ok: true, value: result.value };
+
     if (repairs >= maxRepairs) {
       return { ok: false, error: "schema_violation", issues: result.issues };
     }
+
     repairs += 1;
     prompt = buildRepairPrompt(options.prompt, result.issues);
   }

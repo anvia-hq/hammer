@@ -9,6 +9,7 @@ const pullNumber = Number(process.env.HAMMER_SANDBOX_PR);
 const model = process.env.HAMMER_SANDBOX_MODEL ?? "claude-sonnet-4-5";
 const token = process.env.HAMMER_SANDBOX_TOKEN;
 const oauthToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+
 if (
   !/^[\w.-]+\/[\w.-]+$/.test(repository) ||
   !Number.isSafeInteger(pullNumber) ||
@@ -21,6 +22,7 @@ if (
   throw new Error(
     "The claude-agent-sdk smoke run needs a repository, a PR number, a GitHub token, CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`, RUNNER_TEMP and GITHUB_API_URL.",
   );
+
 const [owner, repo] = repository.split("/");
 const dispatcher = new EnvHttpProxyAgent();
 setGlobalDispatcher(dispatcher);
@@ -49,7 +51,9 @@ function commands(path) {
   const result = {};
   for (let i = 0; i < lines.length; i += 1) {
     const parts = lines[i].split("<<");
+
     if (parts.length !== 2) continue;
+
     const values = [];
     while (++i < lines.length && lines[i] !== parts[1]) values.push(lines[i]);
     result[parts[0]] = values.join("\n");
@@ -58,8 +62,10 @@ function commands(path) {
 }
 try {
   const { data: pr } = await api.pulls.get({ owner, repo, pull_number: pullNumber });
+
   if (pr.head.repo?.full_name !== pr.base.repo.full_name)
     throw new Error("Use a same-repository PR for the claude-agent-sdk smoke run.");
+
   writeFileSync(
     environment.GITHUB_EVENT_PATH,
     JSON.stringify({
@@ -75,18 +81,24 @@ try {
     timeout: 14 * 60_000,
   });
   const values = commands(output);
+
   if (!values.result_path || !existsSync(values.result_path))
     throw new Error("The action did not emit a review result.");
+
   const result = JSON.parse(readFileSync(values.result_path, "utf8"));
+
   if (result.headSha !== pr.head.sha || result.partial)
     throw new Error("The claude-agent-sdk review was stale or partial.");
+
   if (Number(values.cost_usd) !== 0) throw new Error("A subscription run must report cost_usd 0.");
+
   const comments = await api.paginate(api.issues.listComments, {
     owner,
     repo,
     issue_number: pullNumber,
     per_page: 100,
   });
+
   if (
     !comments.some(
       (comment) =>
@@ -95,6 +107,7 @@ try {
     )
   )
     throw new Error("The sticky summary with the reviewed SHA was not posted.");
+
   if (Number(values.findings_count) > 0) {
     const reviews = await api.paginate(api.pulls.listReviews, {
       owner,
@@ -102,6 +115,7 @@ try {
       pull_number: pullNumber,
       per_page: 100,
     });
+
     if (
       !reviews.some(
         (review) =>
@@ -112,16 +126,19 @@ try {
     )
       throw new Error("A COMMENT review pinned to the head SHA was not found.");
   }
+
   console.log(
     `claude-agent-sdk smoke run passed: ${repository}#${pullNumber}, ${values.findings_count} findings, ${values.tokens} tokens, model ${model}.`,
   );
 } finally {
   const saved = commands(state)["review-directory"];
+
   if (saved)
     execFileSync(process.execPath, [join(bundle, "post.js")], {
       env: { ...environment, "STATE_review-directory": saved },
       stdio: "inherit",
     });
+
   rmSync(directory, { recursive: true, force: true });
   await dispatcher.close();
 }

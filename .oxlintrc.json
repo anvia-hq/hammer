@@ -1,23 +1,125 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc"],
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
   "categories": {
-    "correctness": "error"
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "error"
+  },
+  "ignorePatterns": ["node_modules", "dist", "**/dist", "coverage", "**/coverage", "bun.lock"],
+  "jsPlugins": ["./tooling/oxlint/plugin.mjs"],
+  "env": {
+    "builtin": true
   },
   "rules": {
     "eslint/no-useless-constructor": "error",
-    "typescript/no-explicit-any": "error"
+    "typescript/no-explicit-any": "error",
+    "zstack/layer-boundaries": [
+      "error",
+      {
+        "packages": {
+          "@anvia/hammer-*": "packages/*/src"
+        },
+        "graphs": [
+          {
+            "name": "package-rings",
+            "layers": [
+              {
+                "name": "core",
+                "files": ["packages/core/**"],
+                "allow": ["core"]
+              },
+              {
+                "name": "agents",
+                "files": ["packages/agents/**"],
+                "allow": ["agents", "core"]
+              },
+              {
+                "name": "claude",
+                "files": ["packages/claude/**"],
+                "allow": ["claude", "agents", "core"]
+              },
+              {
+                "name": "codex",
+                "files": ["packages/codex/**"],
+                "allow": ["codex", "agents", "core"]
+              },
+              {
+                "name": "shells",
+                "files": ["packages/action/**", "eval/**"],
+                "allow": ["shells", "claude", "codex", "agents", "core"]
+              }
+            ]
+          }
+        ],
+        "encapsulation": [
+          {
+            "scope": "packages/*",
+            "private": ["src/internal/**"]
+          }
+        ]
+      }
+    ],
+    "zstack/no-comments": "error",
+    "zstack/no-conditional-spread": "error",
+    "zstack/no-atom-import": "off",
+    "zstack/no-barrel-file": [
+      "error",
+      {
+        "allowPaths": ["packages/*/src/index.ts"]
+      }
+    ],
+    "zstack/no-base-ui-outside-ui": "off",
+    "zstack/no-native-primitives": "off",
+    "zstack/padded-if": "error",
+    "eqeqeq": ["error", "smart"],
+    "import/no-cycle": "error",
+    "import/no-duplicates": "error",
+    "import/no-self-import": "error",
+    "no-inline-comments": "error",
+    "no-lonely-if": "error",
+    "no-nested-ternary": "error",
+    "no-useless-return": "error",
+    "no-var": "error",
+    "prefer-const": "error",
+    "typescript/consistent-type-imports": "error",
+    "typescript/no-import-type-side-effects": "error",
+    "unicorn/prefer-includes": "error",
+    "unicorn/prefer-node-protocol": "error",
+    "unicorn/prefer-number-properties": "error",
+    "unicorn/prefer-structured-clone": "error",
+    "unicorn/throw-new-error": "error",
+    "zstack/no-reduce-accumulator-copy": "error",
+    "zstack/no-reflect-apply": "error",
+    "zstack/no-reflect-get": "error",
+    "zstack/no-array-filter-map": "error",
+    "zstack/no-chained-type-assertions": "error",
+    "zstack/no-unknown-type-aliases": "error",
+    "zstack/no-module-mocking": "error",
+    "oxc/no-accumulating-spread": "error",
+    "no-await-in-loop": "off",
+    "no-shadow": "off",
+    "no-underscore-dangle": "off",
+    "no-unmodified-loop-condition": "off",
+    "import/no-unassigned-import": "off",
+    "oxc/no-map-spread": "off",
+    "unicorn/consistent-function-scoping": "off",
+    "unicorn/no-array-fill-with-reference-type": "off",
+    "unicorn/no-array-reverse": "off",
+    "unicorn/no-array-sort": "off",
+    "unicorn/prefer-add-event-listener": "off",
+    "unicorn/prefer-array-find": "off",
+    "unicorn/prefer-set-has": "off"
   },
   "overrides": [
     {
-      "files": ["**/*.test.ts"],
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/test/**", "**/testing/**"],
       "rules": {
-        "eslint/no-unsafe-optional-chaining": "off"
+        "eslint/no-unsafe-optional-chaining": "off",
+        "zstack/no-chained-type-assertions": "off",
+        "zstack/layer-boundaries": "off",
+        "zstack/vendor-boundaries": "off"
       }
     }
-  ],
-  "ignorePatterns": ["node_modules", "dist", "**/dist", "coverage", "**/coverage", "bun.lock"],
-  "env": {
-    "builtin": true
-  }
+  ]
 }

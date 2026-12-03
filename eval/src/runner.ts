@@ -46,9 +46,11 @@ export async function runEval(
     scored.push(scoreCase(c, kept));
   }
   const totals = summarize(scored, cases);
+
   if (options.writeReports !== false) {
     writeReports(options.reportsDir ?? join(casesRoot, "..", "reports"), totals, scored);
   }
+
   return { totals, scored };
 }
 
@@ -87,6 +89,7 @@ export function writeReports(dir: string, totals: EvalTotals, scored: ScoredCase
 
 export function oracleReviewer(c: EvalCase): Finding[] {
   if (c.kind !== "seeded") return [];
+
   return c.expected.map((e) => ({
     path: e.path,
     startLine: e.startLine === e.endLine ? undefined : e.startLine,

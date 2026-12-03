@@ -31,7 +31,6 @@ function platformPackage(name: string, binary: string, unpackedSize: number, int
   } satisfies ClaudePlatformPackage;
 }
 
-// One row per optionalDependency of @anthropic-ai/claude-agent-sdk, pinned to the same version.
 export const CLAUDE_PLATFORM_PACKAGES: Record<string, ClaudePlatformPackage> = {
   "linux-x64": platformPackage(
     "@anthropic-ai/claude-agent-sdk-linux-x64",
@@ -97,6 +96,7 @@ export class ClaudeSetupError extends Error {
 
 export function isMuslLinux(): boolean {
   if (process.platform !== "linux") return false;
+
   const report: unknown =
     typeof process.report?.getReport === "function" ? process.report.getReport() : null;
   const header = (report as { header?: { glibcVersionRuntime?: string } } | null)?.header;
@@ -112,9 +112,12 @@ export interface PlatformQuery {
 export function claudePlatformKey(query: PlatformQuery = {}): string | null {
   const platform = query.platform ?? process.platform;
   const arch = query.arch ?? process.arch;
+
   if (platform === "win32" || platform === "darwin")
     return `${platform}-${arch}` in CLAUDE_PLATFORM_PACKAGES ? `${platform}-${arch}` : null;
+
   if (platform !== "linux") return null;
+
   const musl = query.musl ?? isMuslLinux();
   const key = `linux-${arch}${musl ? "-musl" : ""}`;
   return key in CLAUDE_PLATFORM_PACKAGES ? key : null;
@@ -143,16 +146,23 @@ export interface ProvisionOptions {
 }
 
 export async function provisionClaudeBinary(options: ProvisionOptions): Promise<string> {
-  const query: PlatformQuery = {
-    ...(options.platform !== undefined ? { platform: options.platform } : {}),
-    ...(options.arch !== undefined ? { arch: options.arch } : {}),
-    ...(options.musl !== undefined ? { musl: options.musl } : {}),
-  };
+  const query: PlatformQuery = {};
+
+  if (options.platform !== undefined) query.platform = options.platform;
+
+  if (options.arch !== undefined) query.arch = options.arch;
+
+  if (options.musl !== undefined) query.musl = options.musl;
+
   const packages = options.packages ?? CLAUDE_PLATFORM_PACKAGES;
   const key = claudePlatformKey(query);
+
   if (key === null) throw unsupportedPlatform(query);
+
   const entry = packages[key];
+
   if (entry === undefined) throw unsupportedPlatform(query);
+
   try {
     return await provisionNpmBinary({
       directory: join(options.temp, "hammer-claude", CLAUDE_SDK_VERSION, key),
@@ -170,6 +180,7 @@ export async function provisionClaudeBinary(options: ProvisionOptions): Promise<
     });
   } catch (error) {
     if (error instanceof BinarySetupError) throw new ClaudeSetupError(error.code, error.message);
+
     throw error;
   }
 }

@@ -3,8 +3,6 @@ import type { CompletionModel, Message } from "@anvia/core/completion";
 import { createTool } from "@anvia/core/tool";
 import type { AnyTool } from "@anvia/core/tool";
 
-import type { ReviewBatch } from "@anvia/hammer-core";
-
 import type {
   ReviewBackend,
   ReviewConversation,
@@ -34,7 +32,9 @@ const AGENT_RETRIES = { maxAttempts: 3 } as const;
 
 function describeReason(finishReason?: string, providerFinishReason?: string): string | undefined {
   if (finishReason === undefined) return providerFinishReason;
+
   if (providerFinishReason === undefined) return finishReason;
+
   return `${finishReason} (${providerFinishReason})`;
 }
 
@@ -49,7 +49,6 @@ export function toAnviaTools(definitions: ReviewerToolDefinition[]): AnyTool[] {
   );
 }
 
-// The finalize turn must not spend the run on tools, so every tool answers with the wind-down note.
 function windDownTools(definitions: ReviewerToolDefinition[]): AnyTool[] {
   return definitions.map((definition) =>
     createTool({
@@ -62,7 +61,7 @@ function windDownTools(definitions: ReviewerToolDefinition[]): AnyTool[] {
 }
 
 async function generateTurn(
-  agent: Agent<string | ReviewBatch>,
+  agent: Agent<unknown>,
   prompt: string,
   model: CompletionModel,
   options: ReviewConversationOptions,
@@ -70,7 +69,9 @@ async function generateTurn(
   const onText = options.onText;
   const canStream =
     onText !== undefined && model.capabilities.streaming && "streamCompletion" in model;
+
   if (!canStream) return agent.generate({ prompt });
+
   const streamer = createTextStreamer(onText);
   const stream = agent.stream({ prompt });
   let started = false;
@@ -81,6 +82,7 @@ async function generateTurn(
         streamer.delta("reasoning", event.turn, event.delta);
       else if (event.type === "tool_call") streamer.toolCall(event.turn);
       else if (event.type === "turn_end") streamer.turnEnd(event.turn);
+
       if (
         event.type === "text_delta" ||
         event.type === "reasoning_delta" ||
@@ -91,8 +93,8 @@ async function generateTurn(
     streamer.end();
     return await stream.result;
   } catch (error) {
-    // A gateway that cannot stream fails before any output; retry once without streaming.
     if (started) throw error;
+
     return agent.generate({ prompt });
   }
 }
@@ -109,39 +111,59 @@ function createAnviaConversation(
 ): ReviewConversation {
   const model = backend.model;
   const providerOptions = promptCacheProviderOptions(model.provider);
-  const createAgent = (maxTurns: number, tools: AnyTool[]): Agent<string | ReviewBatch> =>
-    new Agent<string | ReviewBatch>({
+  const createAgent = (maxTurns: number, tools: AnyTool[]): Agent<unknown> => {
+    const agentOptions: ConstructorParameters<typeof Agent<unknown>>[0] = {
       id: "hammer-pr-reviewer",
       model,
-      ...(providerOptions ? { providerOptions } : {}),
       instructions: options.instructions,
-      ...(options.skills ? { skills: options.skills } : {}),
-      ...(options.outputSchema && model.capabilities.outputSchema
-        ? { outputSchema: options.outputSchema }
-        : {}),
       retries: AGENT_RETRIES,
       maxTokens: options.maxTokens ?? 16384,
       tools,
       maxTurns,
-      ...(options.reasoningEffort
-        ? { controls: { reasoningEffort: options.reasoningEffort } }
-        : {}),
-    });
+    };
+
+    if (providerOptions) {
+      agentOptions.providerOptions = providerOptions;
+    }
+
+    if (options.skills) {
+      agentOptions.skills = options.skills;
+    }
+
+    if (options.outputSchema && model.capabilities.outputSchema) {
+      agentOptions.outputSchema = options.outputSchema;
+    }
+
+    if (options.reasoningEffort) {
+      agentOptions.controls = { reasoningEffort: options.reasoningEffort };
+    }
+
+    return new Agent<unknown>(agentOptions);
+  };
   const agent = createAgent(options.maxTurns, toAnviaTools(options.tools));
   return {
     async turn(prompt): Promise<TurnOutcome | null> {
       const outcome = await generateTurn(agent, prompt, model, options);
+
       if (outcome.type !== "response") return null;
+
       const finishReason = describeReason(outcome.finishReason, outcome.providerFinishReason);
-      return {
+      const result: TurnOutcome = {
         text: outcome.text,
         usage: toUsage(outcome.usage),
-        ...(finishReason !== undefined ? { finishReason } : {}),
       };
+
+      if (finishReason !== undefined) {
+        result.finishReason = finishReason;
+      }
+
+      return result;
     },
     async salvage(error, hooks: SalvageHooks) {
       const history = historyAfterFailure(error, backend.getHistory);
+
       if (!hasToolActivity(history)) return null;
+
       hooks.begin?.();
       const stop = describeStop(error);
       const finalizeTools = windDownTools(options.tools);
@@ -154,12 +176,15 @@ function createAnviaConversation(
               { role: "user", content: FINALIZE_PROMPT },
             ],
           });
+
           if (response.type !== "response") continue;
+
           const accepted = hooks.accept({
             text: response.text,
             usage: toUsage(response.usage),
             stop,
           });
+
           if (accepted !== null) return accepted;
         } catch {}
       }
@@ -168,8 +193,6 @@ function createAnviaConversation(
   };
 }
 
-// Usage is recorded and the budget enforced by the CompletionModel proxy the pipeline injects,
-// so this backend ignores startGuard and onUsage.
 export function createAnviaBackend(backend: AnviaBackendOptions): ReviewBackend {
   return {
     id: "anvia",

@@ -39,14 +39,12 @@ describe.each(SEEDED)("$id ground truth", (definition) => {
     const hunks = parsePatch(patch);
     const before =
       hunks
-        .flatMap((hunk) =>
-          hunk.lines.filter((line) => line.kind !== "added").map((line) => line.text),
-        )
+        .flatMap((hunk) => hunk.lines.flatMap((line) => (line.kind !== "added" ? [line.text] : [])))
         .join("\n") + "\n";
     const after =
       hunks
         .flatMap((hunk) =>
-          hunk.lines.filter((line) => line.kind !== "removed").map((line) => line.text),
+          hunk.lines.flatMap((line) => (line.kind !== "removed" ? [line.text] : [])),
         )
         .join("\n") + "\n";
     expect(before).toBe(definition.before);

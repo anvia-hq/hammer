@@ -42,6 +42,7 @@ export function remoteArgs(repositoryUrl: string): string[] {
   if (repositoryUrl.includes("@")) {
     throw new Error("repository URL must not contain credentials");
   }
+
   return ["remote", "add", "origin", repositoryUrl];
 }
 
@@ -63,9 +64,11 @@ export function fetchArgs(
     "origin",
     options.headSha,
   ];
+
   if (options.baseSha !== undefined && options.baseSha !== options.headSha) {
     args.push(options.baseSha);
   }
+
   return args;
 }
 
@@ -105,13 +108,16 @@ export function assertReadOnlySteps(steps: CheckoutStep[]): void {
       }
     }
     const joined = step.args.join(" ");
+
     if (joined.includes("lfs install")) {
       throw new Error(`checkout step must stay read-only: ${joined}`);
     }
+
     for (let i = 0; i < step.args.length; i += 1) {
       if (step.args[i]?.startsWith("core.hooksPath=") && step.args[i - 1] !== "-c") {
         throw new Error(`hooksPath must be passed via -c: ${joined}`);
       }
+
       if (step.args[i] === "-c" && step.args[i + 1]?.startsWith("core.hooksPath=")) {
         if (step.args[i + 1] !== `core.hooksPath=${HOOKS_PATH}`) {
           throw new Error(`hooksPath must be ${HOOKS_PATH}: ${joined}`);
@@ -129,10 +135,9 @@ export async function runCheckoutPlan(
   assertReadOnlySteps([plan.init, plan.remote, plan.fetch, plan.checkout]);
   const env = { ...plan.env };
   for (const [index, step] of [plan.init, plan.remote, plan.fetch, plan.checkout].entries()) {
-    const result = await exec(step.file, step.args, {
-      ...(index === 0 ? {} : { cwd: options.directory }),
-      env,
-    });
+    const execOptions = index === 0 ? { env } : { cwd: options.directory, env };
+    const result = await exec(step.file, step.args, execOptions);
+
     if (result.exitCode !== 0) {
       throw new Error(`Read-only checkout failed at step ${index + 1} (exit ${result.exitCode}).`);
     }

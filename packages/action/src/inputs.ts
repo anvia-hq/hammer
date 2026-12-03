@@ -6,10 +6,10 @@ const optional = <T extends z.ZodType>(schema: T) =>
 const bool = z.enum(["true", "false"]).transform((value) => value === "true");
 const count = z.coerce.number().int().positive();
 const globs = z.string().transform((value) =>
-  value
-    .split(/\r?\n/)
-    .map((entry) => entry.trim())
-    .filter(Boolean),
+  value.split(/\r?\n/).flatMap((entry) => {
+    const trimmed = entry.trim();
+    return trimmed ? [trimmed] : [];
+  }),
 );
 const schema = z.object({
   client: z.string(),
@@ -39,9 +39,9 @@ const schema = z.object({
   max_files: optional(count),
   max_diff_lines: optional(count),
   max_turns: optional(count),
-  max_diff_tokens: optional(count),
-  shard_tokens: optional(count),
-  max_shards: optional(count),
+  max_diff_tokens: optional(z.coerce.number().int().min(1000)),
+  shard_tokens: optional(z.coerce.number().int().min(2000)),
+  max_shards: optional(z.coerce.number().int().min(1).max(8)),
   max_tokens: optional(count),
   max_cost_usd: optional(z.coerce.number().nonnegative()),
   verify: optional(bool),
@@ -82,6 +82,6 @@ export function configOverrides(inputs: ActionInputs): ConfigInputOverrides {
     "verify_threshold",
   ] as const;
   return Object.fromEntries(
-    keys.filter((key) => inputs[key] !== undefined).map((key) => [key, inputs[key]]),
+    keys.flatMap((key) => (inputs[key] !== undefined ? [[key, inputs[key]]] : [])),
   ) as ConfigInputOverrides;
 }

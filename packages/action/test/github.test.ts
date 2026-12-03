@@ -167,5 +167,33 @@ describe("review threads", () => {
         variables: { threadId: "PRRT_kwDOA" },
       }),
     ).toThrow();
+    expect(() =>
+      assertAllowedRequest("POST", url, apiUrl, {
+        query: RESOLVE_THREAD_MUTATION,
+        variables: { threadId: "MDEyOlB1bGxSZXF1ZXN0UmV2aWV3VGhyZWFk+abc/def=" },
+      }),
+    ).not.toThrow();
+  });
+
+  it("normalizes trailing slashes on apiUrl and tolerates nullable GraphQL nodes", async () => {
+    const request = graphql([
+      null,
+      {
+        id: "PRRT_3",
+        isResolved: false,
+        isOutdated: false,
+        path: "c.ts",
+        comments: { nodes: [null, { databaseId: null }, { databaseId: 42 }] },
+      },
+    ]);
+    const threads = await new GitHub("test-token", `${apiUrl}/`, request).reviewThreads(
+      "o",
+      "r",
+      7,
+    );
+    expect(threads).toEqual([
+      { id: "PRRT_3", resolved: false, outdated: false, path: "c.ts", commentIds: [42] },
+    ]);
+    expect(request.mock.calls[0]?.[0]).toBe("https://enterprise.example/api/graphql");
   });
 });

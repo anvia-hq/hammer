@@ -40,7 +40,9 @@ export async function fetchPullFiles(
   while (files.length < maxFiles) {
     const entries = await fetchPage(page, perPage);
     files.push(...entries.slice(0, maxFiles - files.length));
+
     if (entries.length < perPage) break;
+
     page += 1;
   }
   return files;

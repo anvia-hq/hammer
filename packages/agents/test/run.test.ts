@@ -91,11 +91,14 @@ describe("parseModelRef", () => {
   it("rejects openai-compatible without a base URL", () => {
     const result = parseModelRef("openai-compatible/my-model");
     expect(result.ok).toBe(false);
+
     if (!result.ok) {
       expect(result.issues[0]?.code).toBe("missing_base_url");
     }
+
     const blank = parseModelRefWithBase("openai-compatible/my-model", "  ");
     expect(blank.ok).toBe(false);
+
     if (!blank.ok) {
       expect(blank.issues[0]?.code).toBe("missing_base_url");
     }
@@ -117,6 +120,7 @@ describe("parseModelRef", () => {
   it("rejects azure without a base URL", () => {
     const result = parseModelRef("azure/my-deployment");
     expect(result.ok).toBe(false);
+
     if (!result.ok) {
       expect(result.issues[0]?.code).toBe("missing_base_url");
     }
@@ -125,6 +129,7 @@ describe("parseModelRef", () => {
   it("rejects an unknown provider with a coded error", () => {
     const result = parseModelRef("cohere/command-r");
     expect(result.ok).toBe(false);
+
     if (!result.ok) {
       expect(result.issues[0]?.code).toBe("unsupported_provider");
       expect(result.issues[0]?.message).toContain("cohere");
@@ -134,9 +139,12 @@ describe("parseModelRef", () => {
   it("rejects a missing slash and a missing model id", () => {
     const noSlash = parseModelRef("anthropic");
     expect(noSlash.ok).toBe(false);
+
     if (!noSlash.ok) expect(noSlash.issues[0]?.code).toBe("invalid_model");
+
     const noId = parseModelRef("anthropic/");
     expect(noId.ok).toBe(false);
+
     if (!noId.ok) expect(noId.issues[0]?.code).toBe("invalid_model");
   });
 });
@@ -249,6 +257,7 @@ describe("runSinglePassReview", () => {
     const result = await runSinglePassReview(baseInput(), { generate });
     expect(result.ok).toBe(true);
     expect(generate).toHaveBeenCalledTimes(1);
+
     if (result.ok) {
       expect(result.batch.summary).toContain("null handling");
       expect(result.usage).toEqual({ inputTokens: 0, outputTokens: 0, totalTokens: 0 });
@@ -308,6 +317,7 @@ describe("runSinglePassReview", () => {
     });
     const result = await runSinglePassReview(baseInput(), { generate });
     expect(result).toMatchObject({ ok: false, error: "generate_failed" });
+
     if (!result.ok) expect(result.issues[0]?.message).toContain("model unavailable");
   });
 
@@ -344,6 +354,7 @@ describe("runSinglePassReview", () => {
       checkoutRoot: "/tmp",
     });
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.batch.summary).toContain("null handling");
       expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 5, totalTokens: 15 });
@@ -358,7 +369,7 @@ describe("runSinglePassReview agent repair", () => {
     controls?: CompletionModel["controls"],
   ): CompletionModel {
     let calls = 0;
-    return {
+    const model: CompletionModel = {
       provider: "test",
       modelId: "test-model",
       capabilities: {
@@ -370,7 +381,6 @@ describe("runSinglePassReview agent repair", () => {
         outputSchema: false,
         reasoning: false,
       },
-      ...(controls ? { controls } : {}),
       completion: async (request: CompletionRequest): Promise<CompletionResponse<unknown>> => {
         seen.push(request);
         const text = texts[Math.min(calls++, texts.length - 1)] ?? "";
@@ -387,6 +397,12 @@ describe("runSinglePassReview agent repair", () => {
         };
       },
     };
+
+    if (controls) {
+      return { ...model, controls };
+    }
+
+    return model;
   }
 
   it("re-runs the agent with a repair prompt containing the validation issues", async () => {
@@ -398,13 +414,16 @@ describe("runSinglePassReview agent repair", () => {
       checkoutRoot: "/tmp",
     });
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.batch.summary).toContain("null handling");
       expect(result.usage).toEqual({ inputTokens: 20, outputTokens: 10, totalTokens: 30 });
     }
+
     expect(seen).toHaveLength(2);
     const first = validateBatchOutput(badText);
     expect(first.ok).toBe(false);
+
     if (!first.ok) {
       expect(JSON.stringify(seen[1])).toContain(first.issues[0]?.message ?? "");
     }
@@ -444,11 +463,13 @@ describe("runSinglePassReview agent repair", () => {
       reasoningEffort: "high",
     });
     expect(result).toMatchObject({ ok: false, error: "generate_failed" });
+
     if (!result.ok) {
       expect(result.issues[0]?.message).toContain(
         'does not support completion control "reasoningEffort"',
       );
     }
+
     expect(seen).toHaveLength(0);
   });
 });
@@ -508,12 +529,14 @@ describe("runSinglePassReview truncation salvage", () => {
       checkoutRoot: "/tmp",
     });
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.partial).toBe(true);
       expect(result.batch.findings).toHaveLength(1);
       expect(result.finishReason).toBe("length");
       expect(result.outputChars).toBe(truncatedBatchText().length);
     }
+
     expect(seen).toHaveLength(1);
   });
 
@@ -554,6 +577,7 @@ describe("runSinglePassReview truncation salvage", () => {
       checkoutRoot: "/tmp",
     });
     expect(result).toMatchObject({ ok: false, error: "generate_failed" });
+
     if (!result.ok) expect(result.repairAttempted).toBeUndefined();
   });
 });
@@ -571,11 +595,13 @@ describe("runSinglePassReview generate-hook truncation salvage", () => {
     };
     const result = await runSinglePassReview(baseInput(), { generate });
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.partial).toBe(true);
       expect(result.batch.findings).toHaveLength(1);
       expect(result.outputChars).toBe(cut.length);
     }
+
     expect(prompts).toHaveLength(2);
   });
 });

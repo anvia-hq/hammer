@@ -18,12 +18,16 @@ export function createCommentStatus(options: {
   return {
     async set(state, description) {
       if (!enabled) return;
+
       try {
-        await options.github.commitStatus(options.owner, options.repo, options.sha, {
+        const payload: Parameters<GitHubPort["commitStatus"]>[3] = {
           state,
           description: description.slice(0, MAX_DESCRIPTION),
-          ...(options.runUrl ? { targetUrl: options.runUrl } : {}),
-        });
+        };
+
+        if (options.runUrl) payload.targetUrl = options.runUrl;
+
+        await options.github.commitStatus(options.owner, options.repo, options.sha, payload);
       } catch {
         enabled = false;
         options.warn(

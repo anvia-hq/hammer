@@ -13,6 +13,8 @@
   "dependencies": {
     "@actions/core": "^3.0.1",
     "@anvia/hammer-agents": "workspace:*",
+    "@anvia/hammer-claude": "workspace:*",
+    "@anvia/hammer-codex": "workspace:*",
     "@anvia/hammer-core": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@octokit/plugin-retry": "^8.1.1",

@@ -199,6 +199,7 @@ it("streams model commentary but not the final JSON, and still accounts usage", 
     capabilities: { ...request.model.capabilities, streaming: true },
     streamCompletion: async function* () {
       turn += 1;
+
       if (turn === 1) {
         yield { type: "text_delta" as const, delta: "Checking the diff.\n" };
         const call = {
@@ -219,6 +220,7 @@ it("streams model commentary but not the final JSON, and still accounts usage", 
         };
         return;
       }
+
       const text = JSON.stringify(batch);
       yield { type: "text_delta" as const, delta: text };
       yield {
@@ -238,7 +240,7 @@ it("streams model commentary but not the final JSON, and still accounts usage", 
   const result = await runReviewPipeline(request);
   expect(result.findings).toHaveLength(1);
   expect(result.usage.tokens).toBe(30);
-  const texts = events.filter((event) => event.type === "text").map((event) => event.text);
+  const texts = events.flatMap((event) => (event.type === "text" ? [event.text] : []));
   expect(texts).toEqual(["Checking the diff."]);
   expect(events.filter((event) => event.type === "turn")).toHaveLength(2);
 });
@@ -261,9 +263,6 @@ it("falls back to a non-streaming run when the stream fails before any output", 
 });
 
 it("never changes the request shape near the budget", async () => {
-  // Anthropic binds a signed thinking block to the tools/tool_choice shape of the turn that
-  // created it, so the request sent to the model must stay identical turn to turn; wind-down
-  // is enforced by the reviewer tools themselves (see agent-tools.test.ts), not by this request.
   const request = input([]);
   const usage = {
     inputTokens: 10,
@@ -370,6 +369,7 @@ describe("review pipeline stopped runs", () => {
       completion: vi.fn(
         async (call: { chatHistory: Array<{ role: string; content: unknown }> }) => {
           const last = call.chatHistory.at(-1);
+
           if (last?.role === "user" && String(last.content).includes("stopped before you finished"))
             return {
               choice: [{ type: "text" as const, text: JSON.stringify(batch) }],
@@ -377,6 +377,7 @@ describe("review pipeline stopped runs", () => {
               finishReason: "stop" as const,
               rawResponse: {},
             };
+
           n += 1;
           return {
             choice: [
@@ -455,7 +456,9 @@ describe("review pipeline sharding", () => {
         async (call: { chatHistory: Array<{ role: string; content: unknown }> }) => {
           const first = String(call.chatHistory[0]?.content ?? "");
           const shard = /shard (\d+) of/.exec(first)?.[1];
+
           if (shard !== undefined && Number(shard) === failShard) throw new Error("model exploded");
+
           const path = request.files.find((file) =>
             first.includes(`### File: ${file.filename}`),
           )?.filename;

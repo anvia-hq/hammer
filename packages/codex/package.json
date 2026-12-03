@@ -1,0 +1,25 @@
+{
+  "name": "@anvia/hammer-codex",
+  "version": "0.0.0",
+  "private": true,
+  "description": "OpenAI Codex CLI review backend for Hammer.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anvia/hammer-agents": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@anvia/hammer-core": "workspace:*",
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.0"
+  }
+}
