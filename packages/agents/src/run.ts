@@ -99,24 +99,38 @@ function failure(error: SinglePassErrorCode, message: string, path = "(run)"): S
   return { ok: false, error, issues: [{ path, message }] };
 }
 
+function findStructuredOutputError(error: unknown): AgentStructuredOutputError | null {
+  if (error instanceof AgentStructuredOutputError) return error;
+
+  if (error instanceof Error && error.cause instanceof AgentStructuredOutputError) {
+    return error.cause;
+  }
+
+  return null;
+}
+
 function structuredFailure(error: unknown): SinglePassFailure {
-  const structured =
-    error instanceof AgentStructuredOutputError
-      ? error
-      : error instanceof Error && error.cause instanceof AgentStructuredOutputError
-        ? error.cause
-        : null;
+  const structured = findStructuredOutputError(error);
   const message = error instanceof Error ? error.message : String(error);
-  const finish =
-    structured !== null ? (structured.finishReason ?? structured.providerFinishReason) : undefined;
-  const chars = structured !== null ? structured.outputLength : undefined;
-  return {
+  const result: SinglePassFailure = {
     ok: false,
     error: structured !== null ? "schema_violation" : "generate_failed",
     issues: [{ path: "(generate)", message }],
-    ...(finish !== undefined ? { finishReason: finish } : {}),
-    ...(chars !== undefined ? { outputChars: chars } : {}),
   };
+
+  if (structured !== null) {
+    const finish = structured.finishReason ?? structured.providerFinishReason;
+
+    if (finish !== undefined) {
+      result.finishReason = finish;
+    }
+
+    if (structured.outputLength !== undefined) {
+      result.outputChars = structured.outputLength;
+    }
+  }
+
+  return result;
 }
 
 export function buildReviewerTools(options: ReviewerToolOptions) {
@@ -129,6 +143,7 @@ function acceptedSalvage(attempt: {
   stop: string;
 }): SinglePassSuccess | null {
   const valid = validateBatchOutput(attempt.text);
+
   if (valid.ok)
     return {
       ok: true,
@@ -137,7 +152,9 @@ function acceptedSalvage(attempt: {
       partial: true,
       note: `${attempt.stop}; review is partial`,
     };
+
   const salvaged = salvageTruncatedReview(attempt.text);
+
   if (salvaged !== null)
     return {
       ok: true,
@@ -146,7 +163,14 @@ function acceptedSalvage(attempt: {
       partial: true,
       note: `${attempt.stop}; review is partial (${salvaged.salvagedCount} findings salvaged)`,
     };
+
   return null;
+}
+
+function modelParseErrorCode(code: string | undefined): SinglePassErrorCode {
+  if (code === "unsupported_provider" || code === "missing_base_url") return code;
+
+  return "invalid_model";
 }
 
 export async function runSinglePassReview(
@@ -155,34 +179,36 @@ export async function runSinglePassReview(
 ): Promise<SinglePassResult> {
   if (options.backend === undefined) {
     const parsed = parseModelRefWithBase(input.model, input.baseUrl);
+
     if (!parsed.ok) {
       const issue = parsed.issues[0];
-      const code =
-        issue?.code === "unsupported_provider"
-          ? "unsupported_provider"
-          : issue?.code === "missing_base_url"
-            ? "missing_base_url"
-            : "invalid_model";
       return {
         ok: false,
-        error: code,
+        error: modelParseErrorCode(issue?.code),
         issues: parsed.issues.map((entry) => ({ path: "(model)", message: entry.message })),
       };
     }
   }
+
   const reviewed = buildReviewPrompt(input);
+
   if (options.generate !== undefined) {
     const seen: string[] = [];
     const generate = async (prompt: string): Promise<unknown> => {
       const raw = await options.generate!(prompt);
+
       if (typeof raw === "string") seen.push(raw);
+
       return raw;
     };
     const repaired = await runWithRepair({ prompt: reviewed.prompt, generate });
+
     if (!repaired.ok) {
       const last = seen.at(-1);
+
       if (last !== undefined && !last.trim().endsWith("}")) {
         const salvaged = salvageTruncatedReview(last);
+
         if (salvaged !== null) {
           return {
             ok: true,
@@ -194,36 +220,62 @@ export async function runSinglePassReview(
           };
         }
       }
-      return {
+
+      const repairFailure: SinglePassFailure = {
         ok: false,
         error: repaired.error === "generate_failed" ? "generate_failed" : "schema_violation",
         issues: repaired.issues,
-        ...(last !== undefined ? { outputChars: last.length } : {}),
       };
+
+      if (last !== undefined) {
+        repairFailure.outputChars = last.length;
+      }
+
+      return repairFailure;
     }
+
     return { ok: true, batch: repaired.value, usage: { ...ZERO_USAGE } };
   }
-  const backend =
-    options.backend ??
-    (options.model === undefined
-      ? undefined
-      : createAnviaBackend({
-          model: options.model,
-          ...(options.getHistory !== undefined ? { getHistory: options.getHistory } : {}),
-        }));
+
+  let backend = options.backend;
+
+  if (backend === undefined && options.model !== undefined) {
+    const anviaOptions: Parameters<typeof createAnviaBackend>[0] = {
+      model: options.model,
+    };
+
+    if (options.getHistory !== undefined) {
+      anviaOptions.getHistory = options.getHistory;
+    }
+
+    backend = createAnviaBackend(anviaOptions);
+  }
+
   if (backend === undefined) {
     return failure("generate_failed", "No model adapter provided for the single-pass run.");
   }
-  const definitions = buildReviewerToolDefinitions({
+
+  const toolOptions: ReviewerToolOptions = {
     checkoutRoot: options.checkoutRoot ?? "",
     files: options.files ?? input.files,
     fileContents: input.fileContents ?? {},
     pr: { title: input.title, ...options.pr },
-    ...(options.diff ? { diff: options.diff } : {}),
     discussion: options.discussion,
-    ...(options.onToolCall ? { onToolCall: options.onToolCall } : {}),
-    ...(options.isNearBudget ? { isNearBudget: options.isNearBudget } : {}),
-  });
+  };
+
+  if (options.diff) {
+    toolOptions.diff = options.diff;
+  }
+
+  if (options.onToolCall) {
+    toolOptions.onToolCall = options.onToolCall;
+  }
+
+  if (options.isNearBudget) {
+    toolOptions.isNearBudget = options.isNearBudget;
+  }
+
+  const definitions = buildReviewerToolDefinitions(toolOptions);
   const conversationOptions: ReviewConversationOptions = {
     instructions: options.skills
       ? `${REVIEW_INSTRUCTIONS}\n${SKILL_REVIEW_INSTRUCTIONS}`
@@ -232,13 +284,32 @@ export async function runSinglePassReview(
     maxTurns: options.maxTurns ?? DEFAULT_MAX_TURNS,
     maxTokens: REVIEW_MAX_TOKENS,
     outputSchema: ReviewBatchSchema,
-    ...(options.onText ? { onText: options.onText } : {}),
-    ...(options.beginFinalize ? { beginFinalize: options.beginFinalize } : {}),
-    ...(options.startGuard ? { startGuard: options.startGuard } : {}),
-    ...(options.onUsage ? { onUsage: options.onUsage } : {}),
-    ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
-    ...(options.skills ? { skills: options.skills } : {}),
   };
+
+  if (options.onText) {
+    conversationOptions.onText = options.onText;
+  }
+
+  if (options.beginFinalize) {
+    conversationOptions.beginFinalize = options.beginFinalize;
+  }
+
+  if (options.startGuard) {
+    conversationOptions.startGuard = options.startGuard;
+  }
+
+  if (options.onUsage) {
+    conversationOptions.onUsage = options.onUsage;
+  }
+
+  if (options.reasoningEffort) {
+    conversationOptions.reasoningEffort = options.reasoningEffort;
+  }
+
+  if (options.skills) {
+    conversationOptions.skills = options.skills;
+  }
+
   let conversation: ReviewConversation;
   try {
     conversation = backend.createConversation(conversationOptions);
@@ -251,38 +322,57 @@ export async function runSinglePassReview(
     outcome = await conversation.turn(reviewed.prompt);
   } catch (error) {
     const failed = structuredFailure(error);
+
     if (failed.error !== "generate_failed") return failed;
-    const salvaged = await conversation.salvage(error, {
-      ...(options.beginFinalize ? { begin: options.beginFinalize } : {}),
+
+    const salvageHooks: Parameters<ReviewConversation["salvage"]>[1] = {
       accept: acceptedSalvage,
-    });
+    };
+
+    if (options.beginFinalize) {
+      salvageHooks.begin = options.beginFinalize;
+    }
+
+    const salvaged = await conversation.salvage(error, salvageHooks);
     return salvaged ?? failed;
   }
+
   if (outcome === null) {
     return failure("unexpected_outcome", "Agent run ended without a response.");
   }
+
   let usage = outcome.usage;
   const finishReason = outcome.finishReason;
   const outputChars = outcome.text.length;
   const first = validateBatchOutput(outcome.text);
+
   if (first.ok) {
     return { ok: true, batch: first.value, usage };
   }
+
   const truncatedLike = finishReason === "length" || !outcome.text.trim().endsWith("}");
+
   if (truncatedLike) {
     const salvaged = salvageTruncatedReview(outcome.text);
+
     if (salvaged !== null) {
-      return {
+      const success: SinglePassSuccess = {
         ok: true,
         batch: salvaged.batch,
         usage,
         partial: true,
         note: `truncated_output salvaged ${salvaged.salvagedCount} findings (${salvaged.droppedCount} dropped)`,
-        ...(finishReason !== undefined ? { finishReason } : {}),
         outputChars,
       };
+
+      if (finishReason !== undefined) {
+        success.finishReason = finishReason;
+      }
+
+      return success;
     }
   }
+
   let repairAttempted = false;
   let repairedOutcome: TurnOutcome | null;
   try {
@@ -291,41 +381,61 @@ export async function runSinglePassReview(
   } catch (error) {
     return structuredFailure(error);
   }
+
   if (repairedOutcome === null) {
     return failure(
       "unexpected_outcome",
       'Agent repair run ended with "no response" instead of a response.',
     );
   }
+
   usage = addUsage(usage, repairedOutcome.usage);
   const second = validateBatchOutput(repairedOutcome.text);
+
   if (!second.ok) {
     const repairReason = repairedOutcome.finishReason;
     const repairChars = repairedOutcome.text.length;
     const repairTruncatedLike =
       repairReason === "length" || !repairedOutcome.text.trim().endsWith("}");
+
     if (repairTruncatedLike) {
       const salvaged = salvageTruncatedReview(repairedOutcome.text);
+
       if (salvaged !== null) {
-        return {
+        const success: SinglePassSuccess = {
           ok: true,
           batch: salvaged.batch,
           usage,
           partial: true,
           note: `truncated_output salvaged ${salvaged.salvagedCount} findings (${salvaged.droppedCount} dropped)`,
-          ...(repairReason !== undefined ? { finishReason: repairReason } : {}),
           outputChars: repairChars,
         };
+
+        if (repairReason !== undefined) {
+          success.finishReason = repairReason;
+        }
+
+        return success;
       }
     }
-    return {
+
+    const failed: SinglePassFailure = {
       ok: false,
       error: "schema_violation",
       issues: second.issues,
-      ...(repairReason !== undefined ? { finishReason: repairReason } : {}),
       outputChars: repairChars,
-      ...(repairAttempted ? { repairAttempted: true as const } : {}),
     };
+
+    if (repairReason !== undefined) {
+      failed.finishReason = repairReason;
+    }
+
+    if (repairAttempted) {
+      failed.repairAttempted = true;
+    }
+
+    return failed;
   }
+
   return { ok: true, batch: second.value, usage };
 }

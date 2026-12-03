@@ -22,8 +22,6 @@ function stderrTail(chunks: string[]): string {
     : joined.slice(joined.length - STDERR_TAIL_CHARS);
 }
 
-// Streams stdout line by line and fails once the process exits: a JSONL turn is only usable when
-// the child succeeded, and the tail of stderr says why when it did not.
 export const spawnCodex: CodexExecFn = (params) =>
   (async function* () {
     const child = spawn(params.executablePath, [...params.args], {
@@ -62,6 +60,7 @@ export const spawnCodex: CodexExecFn = (params) =>
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
       stderr.push(chunk);
+
       if (stderr.join("").length > STDERR_TAIL_CHARS * 2) {
         const tail = stderr.join("").slice(-STDERR_TAIL_CHARS);
         stderr.length = 0;
@@ -86,28 +85,39 @@ export const spawnCodex: CodexExecFn = (params) =>
     };
     params.signal?.addEventListener("abort", abort, { once: true });
 
+    if (params.signal?.aborted) abort();
+
     child.stdin.on("error", () => {});
     child.stdin.end(params.prompt);
 
     try {
       for (;;) {
         const line = lines.shift();
+
         if (line !== undefined) {
           yield line;
           continue;
         }
+
         if (finished) break;
+
         await new Promise<void>((resolve) => {
           resolveLine = resolve;
         });
       }
+
       if (buffer.trim() !== "") yield buffer;
     } finally {
       params.signal?.removeEventListener("abort", abort);
+
+      if (!finished) child.kill("SIGTERM");
     }
 
     if (spawnError !== undefined) throw codexExitError(1, spawnError);
+
     if (params.signal?.aborted === true) return;
+
     if (exit.signal !== null) throw codexExitError(1, `Codex was stopped by ${exit.signal}.`);
+
     if (exit.code !== 0) throw codexExitError(exit.code ?? 1, stderrTail(stderr));
   })();

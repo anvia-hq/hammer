@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildReviewPrompt, MAX_GUIDANCE_TOKENS, type BuildReviewPromptInput } from "../src/index";
 import { buildPrDiff } from "../src/diff";
-import { type PullFileEntry } from "@anvia/hammer-core";
+import type { PullFileEntry } from "@anvia/hammer-core";
 import { parsePatch } from "@anvia/hammer-core";
 
 function file(filename: string, patch: string): PullFileEntry {
@@ -48,10 +48,11 @@ describe("buildReviewPrompt hunks", () => {
   it("numbers new-side lines exactly as parsePatch reports", () => {
     const prompt = rendered(baseInput);
     const hunks = parsePatch(MULTI_HUNK);
-    const expectedNew = hunks
-      .flatMap((h) => h.lines)
-      .filter((line) => line.kind !== "removed" && line.newLine !== null)
-      .map((line) => String(line.newLine));
+    const expectedNew = hunks.flatMap((h) =>
+      h.lines.flatMap((line) =>
+        line.kind !== "removed" && line.newLine !== null ? [String(line.newLine)] : [],
+      ),
+    );
     for (const num of expectedNew) {
       expect(prompt).toMatch(new RegExp(`^[ +]${num} `, "m"));
     }

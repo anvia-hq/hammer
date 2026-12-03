@@ -73,6 +73,7 @@ export function buildVerificationPrompt(input: BuildVerificationPromptInput): st
     "Candidate findings:",
     "<untrusted>",
   ];
+
   if (input.findings.length === 0) {
     lines.push("(none)");
   } else {
@@ -88,10 +89,13 @@ export function buildVerificationPrompt(input: BuildVerificationPromptInput): st
       );
     });
   }
+
   lines.push("</untrusted>");
+
   if (input.diffContext !== undefined && input.diffContext.trim() !== "") {
     lines.push("", "Diff context:", untrusted(input.diffContext));
   }
+
   lines.push(
     "",
     'Respond with only JSON: {"scores":[{"id":"f1","score":8,"relocatedLine":42,"severity":"medium","note":"..."}]}. relocatedLine, severity and note are optional.',
@@ -99,17 +103,71 @@ export function buildVerificationPrompt(input: BuildVerificationPromptInput): st
   return lines.join("\n");
 }
 
+function stripOuterFence(text: string): string {
+  const trimmed = text.trim();
+
+  if (!trimmed.startsWith("```")) return trimmed;
+
+  return trimmed
+    .replace(/^```(?:json)?[ \t]*\r?\n?/i, "")
+    .replace(/\r?\n?```\s*$/, "")
+    .trim();
+}
+
+function extractJsonObject(text: string): string {
+  const body = stripOuterFence(text);
+  const start = body.indexOf("{");
+  const end = body.lastIndexOf("}");
+  return start >= 0 && end > start ? body.slice(start, end + 1) : body;
+}
+
+function normalizeVerification(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
+
+  const record = raw as Record<string, unknown>;
+
+  if (!Array.isArray(record["scores"])) return raw;
+
+  return {
+    ...record,
+    scores: record["scores"].map((entry: unknown) => {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return entry;
+
+      const item = { ...(entry as Record<string, unknown>) };
+
+      if (item["relocatedLine"] === null) delete item["relocatedLine"];
+
+      if (item["severity"] === null) delete item["severity"];
+
+      if (item["note"] === null) delete item["note"];
+      else if (typeof item["note"] === "string" && item["note"].length > 300) {
+        item["note"] = `${item["note"].slice(0, 299)}…`;
+      }
+
+      return item;
+    }),
+  };
+}
+
 function parseVerificationOutput(raw: unknown): VerificationResult | null {
   let candidate: unknown = raw;
-  if (typeof candidate === "string") {
+
+  if (typeof raw === "string") {
     try {
-      candidate = JSON.parse(candidate);
+      candidate = JSON.parse(raw);
     } catch {
-      return null;
+      try {
+        candidate = JSON.parse(extractJsonObject(raw));
+      } catch {
+        return null;
+      }
     }
   }
-  const parsed = VerificationResultSchema.safeParse(candidate);
+
+  const parsed = VerificationResultSchema.safeParse(normalizeVerification(candidate));
+
   if (!parsed.success) return null;
+
   return parsed.data;
 }
 
@@ -123,8 +181,11 @@ export function verifyCostOk(
   maxRatio = DEFAULT_VERIFY_MAX_RATIO,
 ): boolean {
   if (!Number.isFinite(baseTokens) || !Number.isFinite(verifyTokens)) return false;
+
   if (baseTokens <= 0 || verifyTokens < 0) return false;
+
   if (!Number.isFinite(maxRatio) || maxRatio < 0) return false;
+
   return verifyTokens <= baseTokens * maxRatio;
 }
 
@@ -134,6 +195,7 @@ export async function applyVerification(
   if (input.verify === false) {
     return { findings: input.findings, dropped: [], status: "unverified_disabled" };
   }
+
   if (input.canContinue !== undefined) {
     let allowed = false;
     try {
@@ -141,20 +203,27 @@ export async function applyVerification(
     } catch {
       allowed = false;
     }
+
     if (!allowed) {
       return { findings: input.findings, dropped: [], status: "unverified", note: "budget" };
     }
   }
+
   const threshold =
     input.verifyThreshold === undefined || !Number.isFinite(input.verifyThreshold)
       ? DEFAULT_VERIFY_THRESHOLD
       : Math.floor(input.verifyThreshold);
   const maxRepairs = input.maxRepairs ?? 1;
 
-  const prompt = buildVerificationPrompt({
+  const promptInput: Parameters<typeof buildVerificationPrompt>[0] = {
     findings: input.findings,
-    ...(input.diffContext !== undefined ? { diffContext: input.diffContext } : {}),
-  });
+  };
+
+  if (input.diffContext !== undefined) {
+    promptInput.diffContext = input.diffContext;
+  }
+
+  const prompt = buildVerificationPrompt(promptInput);
   let parsed: VerificationResult | null = null;
   let calls = 0;
   for (;;) {
@@ -167,8 +236,10 @@ export async function applyVerification(
     }
     calls += 1;
     parsed = parseVerificationOutput(raw);
+
     if (parsed !== null || calls > maxRepairs) break;
   }
+
   if (parsed === null) {
     return {
       findings: input.findings,
@@ -187,30 +258,50 @@ export async function applyVerification(
   const dropped: VerifyDropped[] = [];
   input.findings.forEach((finding, index) => {
     const score = scores.get(verificationId(index));
+
     if (score === undefined) {
       dropped.push({ finding, reason: "verify_omitted" });
       return;
     }
+
     if (score.score < threshold) {
       dropped.push({ finding, reason: "verify_below_threshold" });
       return;
     }
+
     const severity =
       score.severity !== undefined &&
       SEVERITY_RANK[score.severity] < SEVERITY_RANK[finding.severity]
         ? score.severity
         : finding.severity;
-    kept.push({
-      ...finding,
+    const relocated = score.relocatedLine !== undefined && score.relocatedLine !== finding.line;
+    const base = relocated
+      ? (() => {
+          const { startLine: _dropped, ...rest } = finding;
+          return rest;
+        })()
+      : finding;
+    const next: Finding = {
+      ...base,
       severity,
-      ...(score.relocatedLine !== undefined ? { line: score.relocatedLine } : {}),
-    });
+    };
+
+    if (score.relocatedLine !== undefined) {
+      next.line = score.relocatedLine;
+    }
+
+    kept.push(next);
   });
   const missing = input.findings.some((_finding, index) => !scores.has(verificationId(index)));
-  return {
+  const output: ApplyVerificationResult = {
     findings: kept,
     dropped,
     status: missing ? "unverified" : "verified",
-    ...(missing ? { note: "Verifier omitted one or more findings." } : {}),
   };
+
+  if (missing) {
+    output.note = "Verifier omitted one or more findings.";
+  }
+
+  return output;
 }

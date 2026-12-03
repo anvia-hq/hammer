@@ -28,10 +28,14 @@ function hasAddition(hunk: string[]): boolean {
 
 export function dropDeletionOnlyHunks(file: PullFileEntry): PullFileEntry | null {
   if (file.patch === undefined) return file;
+
   const { head, hunks } = splitHunks(file.patch);
   const kept = hunks.filter(hasAddition);
+
   if (kept.length === hunks.length) return file;
+
   if (kept.length === 0) return null;
+
   return { ...file, patch: [...head, ...kept.flat()].join("\n") };
 }
 
@@ -60,13 +64,16 @@ export function fitDiff(
     stage,
     tokens: total(kept, keptContents),
   });
+
   if (total(files, contents) <= maxTokens) return result("full", files, contents, []);
+
   if (total(files, {}) <= maxTokens) return result("no-context", files, {}, []);
 
   const omitted: SkippedPlanFile[] = [];
   const condensed: PullFileEntry[] = [];
   for (const file of files) {
     const slim = dropDeletionOnlyHunks(file);
+
     if (slim === null) {
       omitted.push({
         path: file.filename,
@@ -78,9 +85,11 @@ export function fitDiff(
           path: file.filename,
           reason: "deletion-only hunks left out to fit the diff token budget",
         });
+
       condensed.push(slim);
     }
   }
+
   if (total(condensed, {}) <= maxTokens) return result("no-deletions", condensed, {}, omitted);
 
   const packed: PullFileEntry[] = [];
@@ -88,6 +97,7 @@ export function fitDiff(
   let used = 0;
   for (const file of condensed) {
     const tokens = cost(file, {});
+
     if (used + tokens <= maxTokens) {
       packed.push(file);
       used += tokens;

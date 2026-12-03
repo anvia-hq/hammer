@@ -1,6 +1,5 @@
 import type { z } from "zod";
 
-import type { ReviewBatch } from "@anvia/hammer-core";
 import type { SinglePassSuccess, SinglePassUsage } from "./run";
 import type { SkillSet } from "./skills";
 import type { StreamedTextSink } from "./stream";
@@ -18,7 +17,7 @@ export interface ReviewConversationOptions {
   maxTurns: number;
   maxTokens?: number | undefined;
   reasoningEffort?: string | undefined;
-  outputSchema?: z.ZodType<ReviewBatch> | undefined;
+  outputSchema?: z.ZodType<unknown> | undefined;
   onText?: StreamedTextSink | undefined;
   beginFinalize?: (() => void) | undefined;
   startGuard?: (() => void) | undefined;
@@ -63,6 +62,7 @@ export const ZERO_USAGE: SinglePassUsage = {
 
 export function toUsage(raw: unknown): SinglePassUsage {
   if (typeof raw !== "object" || raw === null) return { ...ZERO_USAGE };
+
   const record = raw as Record<string, unknown>;
   const pick = (key: string): number => {
     const value = record[key];

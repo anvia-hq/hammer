@@ -145,7 +145,7 @@ describe("claude-agent-sdk options", () => {
   it("mounts only Hammer's MCP server", () => {
     const built = options();
     expect(built.mcpServers).toBeUndefined();
-    expect(built.strictMcpConfig).toBeUndefined();
+    expect(built.strictMcpConfig).toBe(true);
     const withServer = buildSdkOptions({
       instructions: "review",
       model: "claude-sonnet-4-5",

@@ -1,7 +1,5 @@
 import { loadSkills, skill, type SkillSet } from "@anvia/core/skills";
 
-// The SDK's skill tools also include run_skill_script, which executes files. The reviewer is
-// read-only (rule 0004), so only the two tools that read markdown are exposed.
 const READ_ONLY_SKILL_TOOLS = new Set(["get_skill_instructions", "get_skill_reference"]);
 
 export const SKILL_REVIEW_INSTRUCTIONS = [
@@ -32,25 +30,28 @@ export async function loadReviewSkills(
 ): Promise<SkillSet> {
   const loaded = await loadSkills(skill.local(directory));
   const isRepoSkill = (name: string): boolean => options.repoSkillNames?.includes(name) === true;
+  const lines = [
+    "Available skills (load with get_skill_instructions):",
+    ...loaded.skills.map(
+      (entry) =>
+        `- ${entry.name}: ${isRepoSkill(entry.name) ? oneLine(entry.description) : entry.description}`,
+    ),
+  ];
+
+  if (options.repoSkillNames?.length) {
+    lines.push("", REPO_SKILL_INSTRUCTIONS);
+
+    for (const entry of loaded.skills) {
+      if (options.repoSkillNames.includes(entry.name)) {
+        lines.push(`- ${entry.name}`);
+      }
+    }
+  }
+
   return {
     skills: loaded.skills,
     tools: loaded.tools.filter((tool) => READ_ONLY_SKILL_TOOLS.has(tool.name)),
-    instructions: [
-      "Available skills (load with get_skill_instructions):",
-      ...loaded.skills.map(
-        (entry) =>
-          `- ${entry.name}: ${isRepoSkill(entry.name) ? oneLine(entry.description) : entry.description}`,
-      ),
-      ...(options.repoSkillNames?.length
-        ? [
-            "",
-            REPO_SKILL_INSTRUCTIONS,
-            ...loaded.skills
-              .filter((entry) => options.repoSkillNames?.includes(entry.name))
-              .map((entry) => `- ${entry.name}`),
-          ]
-        : []),
-    ].join("\n"),
+    instructions: lines.join("\n"),
   };
 }
 

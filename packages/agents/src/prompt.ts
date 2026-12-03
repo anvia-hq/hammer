@@ -13,7 +13,6 @@ export const FALLBACK_PREFIX_LINES = 15;
 export const SUFFIX_LINES = 10;
 export const MAX_BODY_CHARS = 1500;
 export const MAX_INLINE_DIFF_TOKENS = 20000;
-// Tokens are approximated as characters/4 throughout this module.
 export const CHARS_PER_TOKEN = 4;
 
 export interface PromptConfig {
@@ -53,10 +52,6 @@ export function approxTokens(text: string): number {
   return Math.ceil(text.length / CHARS_PER_TOKEN);
 }
 
-// A hunk boundary is treated as inside a function or class when a backward
-// brace scan from the hunk start finds an unclosed `{` on a line that looks
-// like a function or class opener. String literals and comments can throw the
-// brace count off, so this is a heuristic: on no match the hunk is kept as is.
 const SCOPE_OPENERS: RegExp[] = [
   /^\s*(export\s+(default\s+)?)?(async\s+)?(function\s+[A-Za-z_$]|class\s+[A-Za-z_$])/,
   /^\s*(export\s+)?(const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(async\s+)?(\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/,
@@ -77,8 +72,11 @@ function findScopeStart(content: string[], hunkStartIndex: number): number | und
   for (let i = hunkStartIndex - 1; i >= floor; i -= 1) {
     const line = content[i] ?? "";
     depth += countChar(line, "}") - countChar(line, "{");
+
     if (depth >= 0) continue;
+
     depth = 0;
+
     if (SCOPE_OPENERS.some((pattern) => pattern.test(line))) return i;
   }
   return undefined;
@@ -91,9 +89,12 @@ interface PrefixLine {
 
 function wideningPrefix(content: string[] | undefined, hunk: PatchHunk): PrefixLine[] {
   if (content === undefined || hunk.newStart < 1) return [];
+
   const hunkLines = hunk.lines.filter((line) => line.kind !== "removed").length;
   const room = MAX_HUNK_RENDER_LINES - hunkLines;
+
   if (room <= 0) return [];
+
   const end = Math.min(hunk.newStart - 1, content.length);
   const scopeStart = findScopeStart(content, hunk.newStart - 1);
   const first =
@@ -113,6 +114,7 @@ function trailingContext(
   nextStart: number | undefined,
 ): PrefixLine[] {
   if (content === undefined || hunk.newStart < 1) return [];
+
   const first = hunk.newStart - 1 + hunk.newLines;
   const limit = Math.min(content.length, first + SUFFIX_LINES, (nextStart ?? Infinity) - 1);
   const suffix: PrefixLine[] = [];
@@ -144,10 +146,12 @@ function renderHunk(hunk: PatchHunk, prefix: PrefixLine[], suffix: PrefixLine[])
 export function renderPromptFile(file: PullFileEntry, contents?: Record<string, string>): string {
   const out: string[] = [`### File: ${file.filename}`];
   const hunks = parsePatch(file.patch ?? "");
+
   if (hunks.length === 0) {
     out.push("(no patch available)");
     return out.join("\n");
   }
+
   const content = contents?.[file.filename]?.split("\n");
   hunks.forEach((hunk, index) => {
     const suffix = trailingContext(content, hunk, hunks[index + 1]?.newStart);
@@ -163,6 +167,7 @@ function buildGuidance(input: BuildReviewPromptInput): { text: string; truncated
     path_instructions: pathInstructions,
     use_repo_guidelines: useRepoGuidelines,
   } = input.config;
+
   if (rules.length > 0) {
     sections.push(
       [
@@ -171,9 +176,11 @@ function buildGuidance(input: BuildReviewPromptInput): { text: string; truncated
       ].join("\n"),
     );
   }
+
   const matched = pathInstructions.filter((instruction) =>
     input.files.some((file) => matchesGlob(instruction.path, file.filename)),
   );
+
   if (matched.length > 0) {
     sections.push(
       [
@@ -182,6 +189,7 @@ function buildGuidance(input: BuildReviewPromptInput): { text: string; truncated
       ].join("\n"),
     );
   }
+
   if (useRepoGuidelines) {
     const docs: Array<[string, string | undefined]> = [
       ["AGENTS.md", input.guidelines?.agentsMd],
@@ -192,8 +200,11 @@ function buildGuidance(input: BuildReviewPromptInput): { text: string; truncated
       if (body !== undefined && body !== "") sections.push(`${name}:\n${body}`);
     }
   }
+
   const text = sections.join("\n\n");
+
   if (approxTokens(text) <= MAX_GUIDANCE_TOKENS) return { text, truncated: false };
+
   const marker = "\n[guidance truncated]";
   const capped = text.slice(0, MAX_GUIDANCE_TOKENS * CHARS_PER_TOKEN - marker.length).trimEnd();
   return { text: `${capped}${marker}`, truncated: true };
@@ -231,39 +242,48 @@ export function buildReviewPrompt(input: BuildReviewPromptInput): ReviewPrompt {
     ) <= MAX_INLINE_DIFF_TOKENS;
   const parts: string[] = [
     "You are reviewing a pull request. Report specific problems only: bugs, security issues, and violations of the listed rules.",
-    ...(input.shardNote ? [input.shardNote] : []),
+  ];
+
+  if (input.shardNote) {
+    parts.push(input.shardNote);
+  }
+
+  parts.push(
     "Quote new-file (RIGHT side) line numbers exactly as shown in each __new hunk__ block that read_diff returns.",
     "When a finding violates a configured rule, cite its rule id.",
     "The PR title and the start of its body (the author's stated intent) are inline below. Compare the diff against that intent; use the get_pr_discussion tool for the full body and comments.",
-    ...(inline
-      ? [
-          "The whole diff is inline below. checkout_pr and read_diff return the same diff if you need to look again.",
-        ]
-      : [
-          "The diff is too large to inline. Start with checkout_pr: it returns the PR metadata and a table of contents with the diff line range of each file. Then read the entire diff with read_diff, using the ranges as a checklist, before you write the review. Read each range once; the output stays in the conversation. Once you have read the diff and traced the risky paths, reply with the JSON review instead of re-reading.",
-        ]),
+    inline
+      ? "The whole diff is inline below. checkout_pr and read_diff return the same diff if you need to look again."
+      : "The diff is too large to inline. Start with checkout_pr: it returns the PR metadata and a table of contents with the diff line range of each file. Then read the entire diff with read_diff, using the ranges as a checklist, before you write the review. Read each range once; the output stays in the conversation. Once you have read the diff and traced the risky paths, reply with the JSON review instead of re-reading.",
     "",
     untrusted(`PR title: ${title}`),
     untrusted(`PR body: ${body === "" ? "(empty)" : body}`),
     "",
     `## Changed files: ${input.files.length}`,
-  ];
+  );
+
   if (inline) {
     for (const file of input.files)
       parts.push(untrusted(renderPromptFile(file, input.fileContents)));
   }
+
   if (guidance.text !== "") {
     parts.push("", "## Repo guidance", guidance.text);
   }
+
   if (input.changeLeads) parts.push("", "## Change impact leads", untrusted(input.changeLeads));
+
   if (input.instruction) parts.push("", "Maintainer instruction:", input.instruction);
+
   if (input.priorFindings)
     parts.push(
       "",
       "Restate still-valid prior findings word for word:",
       untrusted(input.priorFindings),
     );
+
   if (input.resolvedFindings) parts.push("", untrusted(input.resolvedFindings));
+
   parts.push("", `Write comments in ${input.config.language ?? "en"}.`);
   const prompt = parts.join("\n");
   return { prompt, approxTokens: approxTokens(prompt), guidanceTruncated: guidance.truncated };

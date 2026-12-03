@@ -29,13 +29,23 @@ const batch = {
 };
 
 function assistant(text: string, tools: string[] = []): SDKMessage {
+  const content: Array<
+    | { type: "text"; text: string }
+    | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+  > = [];
+
+  if (text !== "") {
+    content.push({ type: "text", text });
+  }
+
+  for (const name of tools) {
+    content.push({ type: "tool_use", id: `t-${name}`, name, input: {} });
+  }
+
   return {
     type: "assistant",
     message: {
-      content: [
-        ...(text === "" ? [] : [{ type: "text", text }]),
-        ...tools.map((name) => ({ type: "tool_use", id: `t-${name}`, name, input: {} })),
-      ],
+      content,
     },
     parent_tool_use_id: null,
     session_id: "s",
@@ -164,10 +174,12 @@ describe("claude-agent-sdk review backend", () => {
       onText: (kind, value) => text.push(`${kind}:${value}`),
     });
     expect(outcome.ok).toBe(true);
+
     if (outcome.ok) {
       expect(outcome.batch.findings).toHaveLength(1);
       expect(outcome.usage).toEqual({ inputTokens: 120, outputTokens: 30, totalTokens: 150 });
     }
+
     expect(text.join("\n")).toContain("Reading a.ts to check the loop.");
     expect(seen[0]?.options?.tools).toEqual([]);
     expect(seen[0]?.options?.systemPrompt).toContain("You are Hammer");
@@ -215,11 +227,13 @@ describe("claude-agent-sdk review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(true);
+
     if (outcome.ok) {
       expect(outcome.partial).toBe(true);
       expect(outcome.note).toContain("turn limit reached");
       expect(outcome.batch.findings).toHaveLength(1);
     }
+
     expect(seen[1]?.options?.mcpServers).toBeUndefined();
     expect(seen[1]?.options?.maxTurns).toBe(2);
     expect(seen[1]?.prompt).toContain("Do not call any tools");
@@ -244,12 +258,14 @@ describe("claude-agent-sdk review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(false);
+
     if (!outcome.ok) {
       expect(outcome.error).toBe("generate_failed");
       expect(outcome.issues[0]?.message).toContain("claude setup-token");
       expect(outcome.issues[0]?.message).toContain("Pro, Max, Team or Enterprise");
       expect(outcome.issues[0]?.message).not.toContain("secret-token");
     }
+
     expect(seen).toHaveLength(1);
   });
 
@@ -268,6 +284,7 @@ describe("claude-agent-sdk review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(false);
+
     if (!outcome.ok) {
       expect(outcome.issues[0]?.message).toContain("reported an error");
       expect(outcome.issues[0]?.message).not.toContain("claude setup-token");
@@ -286,6 +303,7 @@ describe("claude-agent-sdk review backend", () => {
         checkoutRoot: "/tmp",
       });
       expect(outcome.ok).toBe(false);
+
       if (!outcome.ok) expect(outcome.issues[0]?.message.toLowerCase()).toContain(expected);
     }
   });
@@ -329,7 +347,7 @@ describe("claude-agent-sdk review backend", () => {
     expect(outcome.unverified).toBe(false);
     expect(outcome.judgements).toEqual([{ id: "thread-1", fixed: true, note: undefined }]);
     expect(seen).toHaveLength(3);
-    expect(seen[1]?.options?.outputFormat).toBeUndefined();
+    expect(seen[1]?.options?.outputFormat).toMatchObject({ type: "json_schema" });
   });
 });
 
@@ -386,6 +404,7 @@ describe("claude-agent-sdk SDK error translation", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(false);
+
     if (!outcome.ok) {
       expect(outcome.issues[0]?.message).toContain("claude setup-token");
       expect(outcome.issues[0]?.message).not.toContain("invalid..");

@@ -30,8 +30,6 @@ export class ClaudeSdkError extends Error {
   }
 }
 
-// Only the CLI's own authentication wording counts. A bare "401" or "login" also appears in
-// ordinary runtime errors (a stack trace at "a.ts:401"), and those must keep their own message.
 const AUTH_PATTERN =
   /failed to authenticate|authentication_failed|oauth_org_not_allowed|invalid api key|invalid bearer token|oauth access token is invalid|oauth token (?:is )?(?:invalid|expired)|not logged in|please run \/login|claude setup-token/i;
 
@@ -49,35 +47,44 @@ function authenticationError(detail: string): ClaudeSdkError {
 
 export function describeResultText(text: string): ClaudeSdkError {
   const detail = text.trim().slice(0, 600);
+
   if (AUTH_PATTERN.test(detail)) return authenticationError(detail);
+
   return new ClaudeSdkError("execution", `Claude Code returned an error result: ${detail}`);
 }
 
 export function describeResultError(result: SDKResultError, maxTurns: number): ClaudeSdkError {
   const detail = result.errors
-    .map((entry) => entry.trim())
-    .filter(Boolean)
+    .flatMap((entry) => {
+      const trimmed = entry.trim();
+      return trimmed === "" ? [] : [trimmed];
+    })
     .join("; ")
     .slice(0, 600);
+
   if (AUTH_PATTERN.test(detail)) return authenticationError(detail);
+
   if (result.subtype === "error_max_turns") {
     return new ClaudeSdkError(
       "turn_limit",
       `Claude stopped at the ${maxTurns}-turn limit (error_max_turns). Raise max_turns, lower shard_tokens so each shard is smaller, or narrow the review with the include input.`,
     );
   }
+
   if (result.subtype === "error_max_budget_usd") {
     return new ClaudeSdkError(
       "budget",
       "Claude stopped at the session budget (error_max_budget_usd).",
     );
   }
+
   if (result.subtype === "error_max_structured_output_retries") {
     return new ClaudeSdkError(
       "structured_output",
       `Claude could not answer with JSON matching Hammer's review schema (error_max_structured_output_retries)${detail === "" ? "." : `: ${detail}`}`,
     );
   }
+
   return new ClaudeSdkError(
     "execution",
     `Claude Code reported an error (${result.subtype})${detail === "" ? "." : `: ${detail}`}`,
@@ -88,8 +95,6 @@ function tokenCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
 }
 
-// Cached prompt tokens are input the run paid for too, so the run budget and the tokens
-// output count them beside the fresh input tokens.
 function addModelUsage(usage: SinglePassUsage, entry: ModelUsage): void {
   usage.inputTokens +=
     tokenCount(entry.inputTokens) +
@@ -98,9 +103,9 @@ function addModelUsage(usage: SinglePassUsage, entry: ModelUsage): void {
   usage.outputTokens += tokenCount(entry.outputTokens);
 }
 
-// A result without modelUsage reports the API's own usage, whose fields are snake_case.
 function addApiUsage(usage: SinglePassUsage, raw: unknown): void {
   if (typeof raw !== "object" || raw === null) return;
+
   const record = raw as Record<string, unknown>;
   usage.inputTokens +=
     tokenCount(record["input_tokens"]) +
@@ -114,11 +119,13 @@ export function resultUsage(result: SDKResultMessage): SinglePassUsage {
   const modelUsage = result.modelUsage;
   const entries =
     typeof modelUsage === "object" && modelUsage !== null ? Object.values(modelUsage) : [];
+
   if (entries.length > 0) {
     for (const entry of entries) addModelUsage(usage, entry);
   } else {
     addApiUsage(usage, result.usage);
   }
+
   usage.totalTokens = usage.inputTokens + usage.outputTokens;
   return usage;
 }
@@ -127,6 +134,7 @@ export function resultText(result: SDKResultSuccess): string {
   if (result.structured_output !== undefined && result.structured_output !== null) {
     return JSON.stringify(result.structured_output);
   }
+
   return result.result;
 }
 
@@ -134,7 +142,9 @@ function assistantText(message: SDKAssistantMessage): string {
   const parts: string[] = [];
   for (const block of message.message.content) {
     if (typeof block !== "object" || block === null) continue;
+
     const typed = block as { type?: string; text?: string };
+
     if (typed.type === "text" && typeof typed.text === "string") parts.push(typed.text);
   }
   return parts.join("\n").trim();
@@ -144,7 +154,9 @@ function assistantToolCalls(message: SDKAssistantMessage): string[] {
   const calls: string[] = [];
   for (const block of message.message.content) {
     if (typeof block !== "object" || block === null) continue;
+
     const typed = block as { type?: string; name?: string; input?: unknown };
+
     if (typed.type === "tool_use" && typeof typed.name === "string")
       calls.push(`${typed.name} ${JSON.stringify(typed.input ?? {})}`);
   }
@@ -153,18 +165,25 @@ function assistantToolCalls(message: SDKAssistantMessage): string[] {
 
 function toolResultText(message: SDKUserMessage): string {
   const content = message.message.content;
+
   if (typeof content === "string") return content;
+
   const parts: string[] = [];
   for (const block of content) {
     if (typeof block !== "object" || block === null) continue;
+
     const typed = block as { type?: string; content?: unknown };
+
     if (typed.type !== "tool_result") continue;
+
     const inner = typed.content;
+
     if (typeof inner === "string") parts.push(inner);
     else if (Array.isArray(inner)) {
       for (const entry of inner) {
         if (typeof entry === "object" && entry !== null) {
           const text = (entry as { text?: unknown }).text;
+
           if (typeof text === "string") parts.push(text);
         }
       }
@@ -184,6 +203,7 @@ interface StreamEventLike {
 export interface TurnCollector {
   push(message: SDKMessage): void;
   outcome(maxTurns: number): TurnOutcome;
+  usage(): TurnOutcome["usage"] | undefined;
   transcript(): TranscriptEntry[];
 }
 
@@ -198,16 +218,21 @@ export function createTurnCollector(options: {
     push(message) {
       if (message.type === "stream_event" && streamer !== undefined) {
         const event = (message as { event?: StreamEventLike }).event;
+
         if (event === undefined) return;
+
         if (event.type === "message_start") {
           if (turn > 0) streamer.turnEnd(turn - 1);
+
           turn += 1;
           return;
         }
+
         if (event.type === "content_block_start" && event.content_block?.type === "tool_use") {
           streamer.toolCall(turn);
           return;
         }
+
         if (event.type === "content_block_delta") {
           if (event.delta?.type === "text_delta" && typeof event.delta.text === "string")
             streamer.delta("text", turn, event.delta.text);
@@ -217,38 +242,57 @@ export function createTurnCollector(options: {
           )
             streamer.delta("reasoning", turn, event.delta.thinking);
         }
+
         return;
       }
+
       if (message.type === "assistant") {
         const text = assistantText(message);
+
         if (text !== "") options.transcript.push({ role: "assistant", text });
+
         for (const call of assistantToolCalls(message))
           options.transcript.push({ role: "assistant", text: `Tool call: ${call}` });
         return;
       }
+
       if (message.type === "user") {
         const text = toolResultText(message);
+
         if (text !== "") options.transcript.push({ role: "tool", text });
+
         return;
       }
+
       if (message.type === "result") {
         result = message;
+
         if (streamer !== undefined) streamer.end();
       }
     },
     outcome(maxTurns) {
       if (result === undefined)
         throw new ClaudeSdkError("process", "Claude Code ended without a result for this turn.");
+
       if (result.subtype !== "success") throw describeResultError(result, maxTurns);
+
       if (result.is_error) throw describeResultText(result.result);
+
       const stopReason = result.stop_reason;
       const finishReason = stopReason === "max_tokens" ? "length" : (stopReason ?? undefined);
       const outcome: TurnOutcome = {
         text: resultText(result),
         usage: resultUsage(result),
-        ...(finishReason !== undefined ? { finishReason } : {}),
       };
+
+      if (finishReason !== undefined) {
+        outcome.finishReason = finishReason;
+      }
+
       return outcome;
+    },
+    usage() {
+      return result === undefined ? undefined : resultUsage(result);
     },
     transcript() {
       return options.transcript;

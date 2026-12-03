@@ -7,12 +7,17 @@ export const SALVAGE_RESULT_LIMITS = [2000, 300] as const;
 
 export function describeStop(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
+
   if (/max.?turns/i.test(message) || (error instanceof Error && error.name === "MaxTurnsError"))
     return "turn limit reached";
+
   if (/budget/i.test(message)) return "review budget reached";
+
   if (/context|too long|too many tokens|maximum.*tokens/i.test(message))
     return "model context limit reached";
+
   if (/time/i.test(message)) return "time limit reached";
+
   return "run stopped early";
 }
 
@@ -23,12 +28,15 @@ function clip(value: string, limit: number): string {
 export function compactHistory(messages: readonly Message[], limit: number): Message[] {
   return messages.map((message) => {
     if (message.role !== "tool" || !Array.isArray(message.content)) return message;
+
     const content = (message.content as Array<Record<string, unknown>>).map((part) => {
       const output = part["output"] as { type?: string; value?: unknown } | undefined;
+
       if (output === undefined || typeof output.value !== "string") return part;
+
       return { ...part, output: { ...output, value: clip(output.value, limit) } };
     });
-    return { ...message, content } as unknown as Message;
+    return { ...message, content: content as typeof message.content };
   });
 }
 

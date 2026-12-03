@@ -16,7 +16,6 @@ export function buildSdkMcpServer(definitions: ReviewerToolDefinition[]) {
     name: HAMMER_MCP_SERVER,
     version: "0.0.0",
     tools: definitions.map((definition) =>
-      // The definition re-validates its own input, and the SDK validates the shape first.
       tool(definition.name, definition.description, definition.inputSchema.shape, async (args) => ({
         content: [
           {
@@ -33,20 +32,19 @@ export function sdkToolNames(definitions: ReviewerToolDefinition[]): string[] {
   return definitions.map((definition) => mcpToolName(definition.name));
 }
 
-// Anvia builds its skill tools internally; the SDK backend needs the same two read-only skills
-// tools as explicit definitions (the script-running skill tool stays out, rule 0004).
 export const SKILL_INSTRUCTIONS_TOOL = "get_skill_instructions";
 export const SKILL_REFERENCE_TOOL = "get_skill_reference";
 
 export interface AnviaSkillTool {
   name: string;
-  call(input: unknown): Promise<unknown>;
+  call(input: unknown): unknown;
 }
 
 export function skillToolDefinitions(tools: AnviaSkillTool[]): ReviewerToolDefinition[] {
   const instructions = tools.find((entry) => entry.name === SKILL_INSTRUCTIONS_TOOL);
   const reference = tools.find((entry) => entry.name === SKILL_REFERENCE_TOOL);
   const definitions: ReviewerToolDefinition[] = [];
+
   if (instructions !== undefined) {
     const schema = z.object({ skillName: z.string() });
     definitions.push({
@@ -56,6 +54,7 @@ export function skillToolDefinitions(tools: AnviaSkillTool[]): ReviewerToolDefin
       execute: async (input) => instructions.call(schema.parse(input)),
     });
   }
+
   if (reference !== undefined) {
     const schema = z.object({ skillName: z.string(), referencePath: z.string() });
     definitions.push({
@@ -65,5 +64,6 @@ export function skillToolDefinitions(tools: AnviaSkillTool[]): ReviewerToolDefin
       execute: async (input) => reference.call(schema.parse(input)),
     });
   }
+
   return definitions;
 }

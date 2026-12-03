@@ -1,4 +1,3 @@
-import type { ReviewBatch } from "@anvia/hammer-core";
 import { z } from "zod";
 
 export const CODEX_MCP_SERVER = "hammer";
@@ -11,12 +10,15 @@ export type CodexEffort = (typeof CODEX_EFFORT_LEVELS)[number];
 
 export function codexEffort(reasoningEffort: string | undefined): CodexEffort | undefined {
   if (reasoningEffort === undefined || reasoningEffort.trim() === "") return undefined;
+
   const value = reasoningEffort.trim().toLowerCase();
   const match = CODEX_EFFORT_LEVELS.find((level) => level === value);
+
   if (match === undefined)
     throw new Error(
       `reasoning-effort "${reasoningEffort}" is not supported by client codex: use ${CODEX_EFFORT_LEVELS.join(", ")}.`,
     );
+
   return match;
 }
 
@@ -51,19 +53,24 @@ function tomlInlineTable(values: Record<string, string>): string {
 
 export function mcpServerOverrides(server: CodexMcpServer): string[] {
   const prefix = `mcp_servers.${CODEX_MCP_SERVER}`;
-  return [
-    `${prefix}.command=${tomlString(server.command)}`,
-    ...(server.args !== undefined ? [`${prefix}.args=${tomlArray(server.args)}`] : []),
-    ...(server.env !== undefined ? [`${prefix}.env=${tomlInlineTable(server.env)}`] : []),
+  const overrides = [`${prefix}.command=${tomlString(server.command)}`];
+
+  if (server.args !== undefined) {
+    overrides.push(`${prefix}.args=${tomlArray(server.args)}`);
+  }
+
+  if (server.env !== undefined) {
+    overrides.push(`${prefix}.env=${tomlInlineTable(server.env)}`);
+  }
+
+  overrides.push(
     `${prefix}.required=true`,
     `${prefix}.startup_timeout_sec=${CODEX_MCP_STARTUP_TIMEOUT_SEC}`,
     `${prefix}.tool_timeout_sec=${CODEX_MCP_TOOL_TIMEOUT_SEC}`,
-  ];
+  );
+  return overrides;
 }
 
-// Every built-in tool is turned off in the config the child runs with, so the model reaches the
-// checkout only through Hammer's MCP server, which carries the path guard and secret denylist
-// (rule 0004). `web_search` and the credential store are pinned for the same reason.
 export const CODEX_BASE_OVERRIDES = [
   'cli_auth_credentials_store="file"',
   'web_search="disabled"',
@@ -74,10 +81,8 @@ export const CODEX_BASE_OVERRIDES = [
   "features.multi_agent_v2=false",
 ] as const;
 
-// The prompt goes over stdin as `-`: a review prompt with an inline diff is far past the
-// command line limit on Windows.
 export function buildCodexArgs(input: CodexArgInput): string[] {
-  return [
+  const args = [
     "exec",
     "--json",
     "--skip-git-repo-check",
@@ -88,22 +93,30 @@ export function buildCodexArgs(input: CodexArgInput): string[] {
     "read-only",
     "--model",
     input.model,
-    ...(input.outputSchemaPath !== undefined ? ["--output-schema", input.outputSchemaPath] : []),
+  ];
+
+  if (input.outputSchemaPath !== undefined) {
+    args.push("--output-schema", input.outputSchemaPath);
+  }
+
+  args.push(
     ...CODEX_BASE_OVERRIDES.flatMap((entry) => ["-c", entry]),
     "-c",
     `developer_instructions=${tomlString(input.instructions)}`,
-    ...(input.effort !== undefined ? ["-c", `model_reasoning_effort="${input.effort}"`] : []),
-    ...(input.mcpServer !== undefined
-      ? mcpServerOverrides(input.mcpServer).flatMap((entry) => ["-c", entry])
-      : []),
-    "-",
-  ];
+  );
+
+  if (input.effort !== undefined) {
+    args.push("-c", `model_reasoning_effort="${input.effort}"`);
+  }
+
+  if (input.mcpServer !== undefined) {
+    args.push(...mcpServerOverrides(input.mcpServer).flatMap((entry) => ["-c", entry]));
+  }
+
+  args.push("-");
+  return args;
 }
 
-// OpenAI's strict structured-output validator rejects the whole request when a schema carries a
-// keyword outside its subset, or an object without `additionalProperties: false` and a `required`
-// list of every property. Optional fields become nullable and are dropped from the answer before
-// Hammer validates it, so nothing an optional field holds is lost.
 const STRICT_DROPPED_KEYWORDS = new Set([
   "$schema",
   "minimum",
@@ -132,14 +145,18 @@ function isObject(value: unknown): value is JsonObject {
 
 function strictSchema(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(strictSchema);
+
   if (!isObject(value)) return value;
+
   const source = value;
   const required = Array.isArray(source["required"]) ? source["required"] : [];
   const properties = isObject(source["properties"]) ? source["properties"] : undefined;
   const out: JsonObject = {};
   for (const [key, entry] of Object.entries(source)) {
     if (STRICT_DROPPED_KEYWORDS.has(key)) continue;
+
     if (key === "required" || key === "additionalProperties") continue;
+
     if (key === "properties" && properties !== undefined) {
       const strictProperties: JsonObject = {};
       for (const [name, spec] of Object.entries(properties)) {
@@ -151,37 +168,46 @@ function strictSchema(value: unknown): unknown {
       out["properties"] = strictProperties;
       continue;
     }
+
     out[key] = strictSchema(entry);
   }
+
   if (properties !== undefined) {
     out["additionalProperties"] = false;
     out["required"] = Object.keys(properties);
   }
+
   return out;
 }
 
-export function codexReviewSchema(schema: z.ZodType<ReviewBatch>): JsonObject {
+export function codexReviewSchema(schema: z.ZodType<unknown>): JsonObject {
   const json = z.toJSONSchema(schema, { target: "draft-2020-12", io: "output" });
   return strictSchema(json) as JsonObject;
 }
 
-// Strict mode expresses an optional field as `null`; Hammer's schema wants it absent.
 export function dropNullOptionals(text: string): string {
   const trimmed = text.trim();
+
   if (!trimmed.startsWith("{")) return text;
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
   } catch {
     return text;
   }
+
   if (!isObject(parsed)) return text;
+
   const prune = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(prune);
+
     if (!isObject(value)) return value;
+
     const out: JsonObject = {};
     for (const [key, entry] of Object.entries(value)) {
       if (entry === null) continue;
+
       out[key] = prune(entry);
     }
     return out;

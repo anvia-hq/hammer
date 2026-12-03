@@ -71,6 +71,7 @@ describe("S4 path guard", () => {
   it("hides denylisted content from search", async () => {
     const result = await search(root, "SECRET");
     expect(result.ok).toBe(true);
+
     if (result.ok) expect(result.hits.map((h) => h.path)).not.toContain(".env");
   });
 });

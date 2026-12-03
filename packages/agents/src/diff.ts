@@ -52,16 +52,22 @@ export function buildPrDiff(files: PullFileEntry[], contents?: Record<string, st
         Math.floor(endLine ?? lines.length),
         start + DIFF_PAGE_LINES - 1,
       );
+
       if (lines.length === 0) return untrusted("(no files in scope)");
+
       if (start > lines.length) return `Diff has ${lines.length} lines; ${start} is past the end.`;
+
       let fresh = false;
       for (let line = start; line <= last; line += 1) {
         if (!seen.has(line)) fresh = true;
+
         seen.add(line);
       }
+
       if (!fresh) {
         return `Diff lines ${start}-${last} were already returned earlier in this review; use that output instead of reading them again.`;
       }
+
       const done = seen.size === lines.length;
       const next =
         last < lines.length
@@ -76,11 +82,16 @@ export function buildPrDiff(files: PullFileEntry[], contents?: Record<string, st
 }
 
 export function renderCheckout(meta: PrMeta, diff: PrDiff): string {
-  const header = [
-    `PR title: ${meta.title.replace(/\s+/g, " ").trim()}`,
-    ...(meta.baseRef ? [`Base: ${meta.baseRef}`] : []),
-    ...(meta.headRef ? [`Head: ${meta.headRef}${meta.headSha ? ` @ ${meta.headSha}` : ""}`] : []),
-  ];
+  const header = [`PR title: ${meta.title.replace(/\s+/g, " ").trim()}`];
+
+  if (meta.baseRef) {
+    header.push(`Base: ${meta.baseRef}`);
+  }
+
+  if (meta.headRef) {
+    header.push(`Head: ${meta.headRef}${meta.headSha ? ` @ ${meta.headSha}` : ""}`);
+  }
+
   const toc = diff.toc.map(
     (entry) =>
       `- ${entry.filename} (${entry.status}, +${entry.additions} -${entry.deletions}): diff lines ${entry.startLine}-${entry.endLine}`,

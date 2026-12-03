@@ -67,6 +67,7 @@ describe("readFile", () => {
     await writeFile(path.join(root, "big.ts"), big);
     const result = await readFile(root, "big.ts");
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.text.length).toBe(MAX_TOOL_OUTPUT_CHARS);
       expect(result.truncated).toBe(true);
@@ -104,6 +105,7 @@ describe("listDir", () => {
   it("lists entries with a trailing slash for directories", async () => {
     const result = await listDir(root, ".");
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.entries).toContain("app.ts");
       expect(result.entries).toContain("src/");
@@ -114,6 +116,7 @@ describe("listDir", () => {
   it("excludes .git and denylisted names", async () => {
     const result = await listDir(root, ".");
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.entries).not.toContain(".git");
       expect(result.entries).not.toContain(".git/");
@@ -124,9 +127,11 @@ describe("listDir", () => {
   it("lists escaping symlinks by name; reads still reject them", async () => {
     const listed = await listDir(root, ".");
     expect(listed.ok).toBe(true);
+
     if (listed.ok) {
       expect(listed.entries).toContain("link-outside");
     }
+
     expect(await readFile(root, "link-outside")).toEqual({
       ok: false,
       reason: "symlink_escape",
@@ -146,6 +151,7 @@ describe("search", () => {
   it("returns hits with line numbers", async () => {
     const result = await search(root, "const [a-c]");
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.hits).toEqual([
         { path: "app.ts", line: 1, text: "const a = 1;" },
@@ -167,6 +173,7 @@ describe("search", () => {
     await writeFile(path.join(root, "hay.ts"), `${lines}\n`);
     const result = await search(root, "needle");
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.hits.length).toBe(50);
       expect(result.truncated).toBe(true);
@@ -181,6 +188,7 @@ describe("search", () => {
     await writeFile(path.join(root, "blob.bin"), Buffer.from([0x68, 0x69, 0x00, 0x41]));
     const result = await search(root, "hi");
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.hits.some((hit) => hit.path === "blob.bin")).toBe(false);
     }
@@ -192,6 +200,7 @@ describe("search", () => {
     await writeFile(path.join(root, "huge.ts"), big);
     const result = await search(root, "MARKER|A+");
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.hits.some((hit) => hit.path === ".env")).toBe(false);
       expect(result.hits.some((hit) => hit.path === "huge.ts")).toBe(false);
@@ -201,6 +210,7 @@ describe("search", () => {
   it("filters by glob", async () => {
     const result = await search(root, "return", "src/**");
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.hits).toEqual([{ path: "src/util.ts", line: 2, text: "  return x + 1;" }]);
     }

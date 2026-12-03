@@ -97,6 +97,7 @@ function scriptedExec(script: (string[] | Error)[], seen: Recorded[] = []): Code
     index += 1;
     return (async function* () {
       if (entry instanceof Error) throw entry;
+
       for (const item of entry) yield item;
     })();
   };
@@ -154,6 +155,7 @@ function reviewInput() {
 function override(argv: readonly string[], prefix: string): string | undefined {
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index] ?? "";
+
     if (value === "-c" && (argv[index + 1] ?? "").startsWith(prefix))
       return (argv[index + 1] ?? "").slice(prefix.length);
   }
@@ -235,6 +237,7 @@ describe("codex exec argv", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(false);
+
     if (!outcome.ok) expect(outcome.issues[0]?.message).toContain("needs an mcpServer");
   });
 
@@ -255,7 +258,9 @@ describe("codex exec argv", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(true);
+
     if (outcome.ok) expect(outcome.partial).toBe(true);
+
     expect(override(seen[1]?.params.args ?? [], "mcp_servers.")).toBeUndefined();
     expect(seen[1]?.params.prompt).toContain("Do not call any tools");
   });
@@ -306,6 +311,7 @@ describe("codex review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(true);
+
     if (outcome.ok) {
       expect(outcome.batch.findings).toHaveLength(1);
       expect(outcome.usage).toEqual({ inputTokens: 120, outputTokens: 30, totalTokens: 150 });
@@ -325,6 +331,7 @@ describe("codex review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(true);
+
     if (outcome.ok) expect(outcome.batch.findings).toHaveLength(1);
   });
 
@@ -359,10 +366,12 @@ describe("codex review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(true);
+
     if (outcome.ok) {
       expect(outcome.partial).toBe(true);
       expect(outcome.note).toContain("model context limit reached");
     }
+
     expect(override(seen[1]?.params.args ?? [], "mcp_servers.")).toBeUndefined();
   });
 
@@ -401,11 +410,13 @@ describe("codex review backend", () => {
       maxTurns: 2,
     });
     expect(outcome.ok).toBe(true);
+
     if (outcome.ok) {
       expect(outcome.partial).toBe(true);
       expect(outcome.note).toContain("turn limit reached");
       expect(outcome.batch.findings).toHaveLength(1);
     }
+
     expect(seen).toHaveLength(2);
   });
 
@@ -418,6 +429,7 @@ describe("codex review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(false);
+
     if (!outcome.ok) {
       expect(outcome.error).toBe("generate_failed");
       expect(outcome.issues[0]?.message).toContain("codex login --device-auth");
@@ -439,6 +451,7 @@ describe("codex review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(false);
+
     if (!outcome.ok) {
       expect(outcome.issues[0]?.message).toContain("reported an error");
       expect(outcome.issues[0]?.message).not.toContain("codex login --device-auth");
@@ -452,6 +465,7 @@ describe("codex review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(false);
+
     if (!outcome.ok) expect(outcome.issues[0]?.message).toContain("without a result");
   });
 
@@ -471,6 +485,7 @@ describe("codex review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(false);
+
     if (!outcome.ok) expect(outcome.issues[0]?.message).toContain("exited with code 2");
   });
 
@@ -494,6 +509,7 @@ describe("codex review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(false);
+
     if (!outcome.ok) expect(outcome.issues[0]?.message).toContain("codex login --device-auth");
   });
 
@@ -562,7 +578,7 @@ describe("codex review backend", () => {
     expect(outcome.unverified).toBe(false);
     expect(outcome.judgements).toEqual([{ id: "thread-1", fixed: true, note: undefined }]);
     expect(seen).toHaveLength(3);
-    expect(seen[1]?.params.args).not.toContain("--output-schema");
+    expect(seen[1]?.params.args).toContain("--output-schema");
     expect(override(seen[1]?.params.args ?? [], "mcp_servers.hammer.required=")).toBe("true");
   });
 
@@ -618,6 +634,7 @@ describe("codex review backend", () => {
       checkoutRoot: "/tmp",
     });
     expect(outcome.ok).toBe(false);
+
     if (!outcome.ok) expect(outcome.issues[0]?.message).toContain("did not finish this turn");
   });
 });
