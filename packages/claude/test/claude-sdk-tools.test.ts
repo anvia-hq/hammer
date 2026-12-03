@@ -3,14 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import { buildReviewerToolDefinitions, skillToolDefinitions } from "@anvia/hammer-agents";
 import {
   HAMMER_MCP_SERVER,
   MCP_TOOL_PREFIX,
-  buildReviewerToolDefinitions,
   buildSdkMcpServer,
   mcpToolName,
   sdkToolNames,
-  skillToolDefinitions,
 } from "../src/index";
 
 describe("claude-agent-sdk tool bridge", () => {

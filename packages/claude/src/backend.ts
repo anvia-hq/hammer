@@ -1,20 +1,24 @@
 import { query as claudeQuery } from "@anthropic-ai/claude-agent-sdk";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
-import type {
-  ReviewBackend,
-  ReviewConversation,
-  ReviewConversationOptions,
-  ReviewerToolDefinition,
-  SalvageHooks,
-  TurnOutcome,
-} from "../backend";
-import { SALVAGE_RESULT_LIMITS, describeStop, FINALIZE_PROMPT } from "../salvage";
-import type { SkillSet } from "../skills";
-import { withTranscript, type TranscriptEntry } from "../transcript";
+import {
+  describeStop,
+  FINALIZE_PROMPT,
+  SALVAGE_RESULT_LIMITS,
+  skillToolDefinitions,
+  withTranscript,
+  type ReviewBackend,
+  type ReviewConversation,
+  type ReviewConversationOptions,
+  type ReviewerToolDefinition,
+  type SalvageHooks,
+  type SkillSet,
+  type TranscriptEntry,
+  type TurnOutcome,
+} from "@anvia/hammer-agents";
 import { ClaudeSdkError, describeResultText, createTurnCollector } from "./messages";
 import { buildSdkOptions, sdkEffort } from "./options";
-import { buildSdkMcpServer, sdkToolNames, skillToolDefinitions } from "./tools";
+import { buildSdkMcpServer, sdkToolNames } from "./tools";
 
 export type ClaudeQueryFn = (params: {
   prompt: string;
