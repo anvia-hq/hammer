@@ -10,6 +10,8 @@ const MENTION_BREAK = "⁠";
 export interface SanitizeCommentOptions {
   owner?: string | undefined;
   repo?: string | undefined;
+  serverUrl?: string | undefined;
+  maxChars?: number | undefined;
   secrets?: readonly string[];
 }
 
@@ -38,13 +40,11 @@ function shannonEntropy(value: string): number {
   return entropy;
 }
 
-// Paths and identifiers match the run pattern too, and long ones have entropy as
-// high as a token's. Words are what tell them apart: at a 0.5 word share this
-// keeps every long run in this repo and still catches about 96% of random
-// base64. The known-prefix patterns and exact-secret matching cover the rest.
 function looksRandom(run: string): boolean {
   if (HEX_RUN.test(run)) return true;
+
   if (!/[A-Za-z]/.test(run) || shannonEntropy(run) < MIN_RANDOM_ENTROPY) return false;
+
   const wordChars = (run.match(WORD) ?? []).reduce((total, word) => total + word.length, 0);
   return wordChars / run.length < MAX_WORD_SHARE;
 }
@@ -59,19 +59,25 @@ const redactor = createRedactor({
     AWS_ACCESS_KEY,
     GITHUB_TOKEN,
     HIGH_ENTROPY_RUN,
-  ].map((regex, index) => ({
-    name: `hammer-secret-${index}`,
-    regex,
-    ...(regex === HIGH_ENTROPY_RUN ? { validate: looksRandom } : {}),
-  })),
+  ].map((regex, index) => {
+    const name = `hammer-secret-${index}`;
+
+    if (regex === HIGH_ENTROPY_RUN) return { name, regex, validate: looksRandom };
+
+    return { name, regex };
+  }),
 });
 
 export function redactSecrets(text: string): string {
   return redactor.redactString(text);
 }
 
-const MARKDOWN_IMAGE = /!\[[^\]]*\]\([^()]*\)/g;
-const MARKDOWN_LINK = /\[([^\]]*)\]\(([^()\s]+)(?:\s+"[^"]*")?\)/g;
+const MARKDOWN_IMAGE =
+  /!\[[^\]]*\]\((?:[^()\s]+|\([^()\s]*\))+(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g;
+const MARKDOWN_LINK =
+  /\[([^\]]*)\]\(((?:[^()\s]+|\([^()\s]*\))+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g;
+const REFERENCE_LINK_DEF = /^\s*\[[^\]]+\]:\s*\S+.*$/gm;
+const REFERENCE_IMAGE = /!\[[^\]]*\]\[[^\]]*\]/g;
 const HTML_TAG = /<\/?([a-zA-Z][a-zA-Z0-9]*)[^<>]*>/g;
 const MENTION = /(?<![\w@])@(?=\w)/g;
 
@@ -81,16 +87,26 @@ const HTML_COMMENT = /<!--[\s\S]*?-->/g;
 function neutralizeHtml(text: string): string {
   return text.replace(HTML_TAG, (match, tag: string) => {
     const name = tag.toLowerCase();
+
     if (!ALLOWED_HTML_TAGS.has(name)) return "";
+
     return match.startsWith("</") ? `</${name}>` : `<${name}>`;
   });
 }
 
+function normalizedServerUrl(serverUrl?: string): string {
+  const base = (serverUrl ?? "").trim().replace(/\/+$/, "");
+  return base !== "" ? base : "https://github.com";
+}
+
 function allowedLinkPrefix(options: SanitizeCommentOptions): string {
+  const server = normalizedServerUrl(options.serverUrl);
   const owner = options.owner ?? "";
   const repo = options.repo ?? "";
-  if (owner !== "" && repo !== "") return `https://github.com/${owner}/${repo}`;
-  return "https://github.com/";
+
+  if (owner !== "" && repo !== "") return `${server}/${owner}/${repo}`;
+
+  return `${server}/`;
 }
 
 function isAllowedLink(url: string, prefix: string): boolean {
@@ -105,26 +121,55 @@ function flattenDisallowedLinks(text: string, prefix: string): string {
 
 const DETAILS_CLOSER = "\n</details>";
 
-// Truncation can cut inside a <details> block, and an unclosed one collapses
-// the rest of the comment, so the closers are added back within the limit.
-function closeOpenDetails(text: string): string {
-  const open = (text.match(/<details>/g) ?? []).length;
-  const closed = (text.match(/<\/details>/g) ?? []).length;
-  if (open <= closed) return text;
-  const closers = DETAILS_CLOSER.repeat(open - closed);
-  return `${text.slice(0, MAX_COMMENT_CHARS - closers.length)}${closers}`;
+function closeOpenDetails(text: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+
+  let clipped =
+    text.length > maxChars ? `${text.slice(0, Math.max(0, maxChars - 1))}${ELLIPSIS}` : text;
+  for (;;) {
+    const open = (clipped.match(/<details>/g) ?? []).length;
+    const closed = (clipped.match(/<\/details>/g) ?? []).length;
+
+    if (open <= closed) return clipped;
+
+    const closers = DETAILS_CLOSER.repeat(open - closed);
+
+    if (closers.length >= maxChars) return "";
+
+    const next = `${clipped.slice(0, maxChars - closers.length)}${closers}`;
+
+    if (next === clipped) return clipped;
+
+    clipped = next;
+  }
 }
 
 export function sanitizeComment(text: string, options: SanitizeCommentOptions = {}): string {
-  const withoutImages = text.replace(MARKDOWN_IMAGE, "");
-  const withoutForeignLinks = flattenDisallowedLinks(withoutImages, allowedLinkPrefix(options));
-  const withoutComments = withoutForeignLinks.replace(HTML_COMMENT, "");
-  const withoutHtml = neutralizeHtml(withoutComments);
-  const withoutPings = withoutHtml.replace(MENTION, `@${MENTION_BREAK}`);
-  if (withoutPings.length > MAX_COMMENT_CHARS) {
-    return closeOpenDetails(`${withoutPings.slice(0, MAX_COMMENT_CHARS - 1)}${ELLIPSIS}`);
+  const prefix = allowedLinkPrefix(options);
+  let current = text;
+  for (let pass = 0; pass < 8; pass += 1) {
+    const next = neutralizeHtml(
+      flattenDisallowedLinks(
+        current
+          .replace(MARKDOWN_IMAGE, "")
+          .replace(REFERENCE_IMAGE, "")
+          .replace(REFERENCE_LINK_DEF, ""),
+        prefix,
+      ).replace(HTML_COMMENT, ""),
+    );
+
+    if (next === current) break;
+
+    current = next;
   }
-  return withoutPings;
+  const withoutPings = current.replace(MENTION, `@${MENTION_BREAK}`);
+  const limit = Math.max(0, Math.floor(options.maxChars ?? MAX_COMMENT_CHARS));
+
+  if (withoutPings.length > limit) {
+    return closeOpenDetails(withoutPings, limit);
+  }
+
+  return closeOpenDetails(withoutPings, limit);
 }
 
 function escapeRegExp(value: string): string {
@@ -136,10 +181,13 @@ function shieldRepoBlobUrls(
   options: SanitizeCommentOptions,
 ): { text: string; restore: (value: string) => string } {
   const { owner, repo } = options;
+
   if (!owner || !repo) return { text, restore: (value) => value };
+
+  const server = normalizedServerUrl(options.serverUrl);
   const slot = (index: number): string => `blob${index}commitref`;
   const pattern = new RegExp(
-    `https://github\\.com/${escapeRegExp(owner)}/${escapeRegExp(repo)}/blob/([0-9a-f]{4,64})(?=[/#?\\s)]|$)`,
+    `${escapeRegExp(server)}/${escapeRegExp(owner)}/${escapeRegExp(repo)}/blob/([0-9a-f]{4,64})(?=[/#?\\s)]|$)`,
     "g",
   );
   const shas: string[] = [];

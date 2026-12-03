@@ -21,6 +21,7 @@ function pullRequestTargetWorkflows(): { file: string; doc: unknown; text: strin
   )) {
     const text = read(`.github/workflows/${file}`);
     const doc = parseYaml(text) as { on?: unknown };
+
     if (JSON.stringify(doc.on ?? {}).includes("pull_request_target")) {
       found.push({ file, doc, text });
     }
@@ -102,6 +103,7 @@ describe("S2 pull_request_target allowlist", () => {
       const text = read(`docs/${file}`);
       for (const line of text.split("\n")) {
         if (!line.includes("pull_request_target")) continue;
+
         const context = line.toLowerCase();
         const ok =
           context.includes("never") ||
@@ -134,6 +136,7 @@ describe("S2 pull_request_target allowlist", () => {
       }
       for (const line of text.split("\n")) {
         if (!line.includes("pull_request_target")) continue;
+
         const context = line.toLowerCase();
         const ok =
           context.includes("never") ||

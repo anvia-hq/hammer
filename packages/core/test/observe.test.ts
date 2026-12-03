@@ -36,6 +36,7 @@ describe("resolveObservability", () => {
   it("returns invalid_endpoint for an invalid URL", () => {
     const result = resolveObservability({ otelEndpoint: "not-a-url" });
     expect(result.ok).toBe(false);
+
     if (!result.ok) expect(result.error).toBe("invalid_endpoint");
   });
 
@@ -46,6 +47,7 @@ describe("resolveObservability", () => {
       ok: true,
       config: { enabled: true, otelEndpoint: "http://localhost:4318/v1/traces" },
     });
+    expect(resolveObservability({ otelEndpoint: "http://[::1]:4318/v1/traces" }).ok).toBe(true);
   });
 });
 
@@ -57,6 +59,7 @@ describe("traceUrlForRun", () => {
   it("returns undefined without a lens endpoint", () => {
     const resolved = resolveObservability({ otelEndpoint: "https://otel.example.test/v1" });
     expect(resolved.ok).toBe(true);
+
     if (resolved.ok && resolved.config.enabled) {
       expect(traceUrlForRun(resolved.config, "run-1")).toBeUndefined();
     }
@@ -65,6 +68,7 @@ describe("traceUrlForRun", () => {
   it("builds a trace link string when lens is enabled", () => {
     const resolved = resolveObservability({ lensEndpoint: "https://lens.example.test/" });
     expect(resolved.ok).toBe(true);
+
     if (resolved.ok && resolved.config.enabled) {
       expect(traceUrlForRun(resolved.config, "run-1")).toBe(
         "https://lens.example.test/traces/run-1",
@@ -95,7 +99,9 @@ describe("posted review bodies exclude endpoint strings", () => {
       otelEndpoint: "https://otel.example.test/v1/traces",
     });
     expect(resolved.ok).toBe(true);
+
     if (!resolved.ok) throw new Error("observability should resolve");
+
     const lensEndpoint = resolved.config.enabled ? resolved.config.lensEndpoint : undefined;
     const otelEndpoint = resolved.config.enabled ? resolved.config.otelEndpoint : undefined;
     const seen: CreateReviewPayload[] = [];

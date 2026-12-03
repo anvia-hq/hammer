@@ -21,12 +21,15 @@ export function pullRequestEvent(patch: PullRequestEventPatch = {}): JsonObject 
   const payload = clone(load("pull-request-opened"));
   payload.action = patch.action ?? "opened";
   const pullRequest = payload.pull_request as JsonObject;
+
   if (patch.draft !== undefined) {
     pullRequest.draft = patch.draft;
   }
+
   if (patch.sender) {
     payload.sender = patch.sender;
   }
+
   return payload;
 }
 
@@ -50,9 +53,11 @@ export function issueCommentEvent(patch: IssueCommentEventPatch = {}): JsonObjec
   if (patch.onPullRequest === false) {
     delete issue.pull_request;
   }
+
   if (patch.body !== undefined) {
     comment.body = patch.body;
   }
+
   comment.user = {
     ...(comment.user as JsonObject),
     login: patch.authorLogin ?? (comment.user as JsonObject).login,

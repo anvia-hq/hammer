@@ -56,6 +56,7 @@ describe("postPullReview", () => {
         },
       );
       expect(result.ok).toBe(false);
+
       if (!result.ok) expect(result.error).toBe("invalid_event");
     }
     expect(calls).toBe(0);
@@ -116,6 +117,7 @@ describe("postPullReview", () => {
         },
         createReview: async () => {
           calls += 1;
+
           if (calls < 3) throw apiError(422, "Unprocessable Entity");
         },
       },
@@ -171,6 +173,7 @@ describe("postPullReview", () => {
         createReview: async (payload) => {
           calls += 1;
           seen.push(payload);
+
           if (calls === 1) {
             throw apiError(422, "Validation failed: line 99 in src/bad.ts is not in the diff", {
               errors: [{ field: "line", code: "custom" }],
@@ -180,10 +183,12 @@ describe("postPullReview", () => {
       },
     );
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.movedToSummary).toHaveLength(1);
       expect(result.movedToSummary[0]!.path).toBe("src/bad.ts");
     }
+
     expect(calls).toBe(2);
     expect(seen[1]!.comments.map((comment) => comment.path)).toEqual(["src/good.ts"]);
   });
@@ -206,6 +211,7 @@ describe("postPullReview", () => {
         },
         createReview: async () => {
           calls += 1;
+
           if (calls === 1) throw apiError(422, "Unprocessable Entity");
         },
       },

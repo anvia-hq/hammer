@@ -131,8 +131,11 @@ const HOST_LEVEL_KEYS = new Set(["baseurl", "lensendpoint", "otelendpoint"]);
 
 function isHostLevelKey(key: string): boolean {
   const normalized = key.toLowerCase().replace(/[-_]/g, "");
+
   if (HOST_LEVEL_KEYS.has(normalized)) return true;
+
   if (normalized === "token" || normalized.endsWith("token")) return true;
+
   return normalized === "apikey" || normalized.endsWith("apikey");
 }
 
@@ -154,6 +157,7 @@ export function loadConfig(
   options: LoadConfigOptions = {},
 ): RepoConfig {
   const source = options.source ?? DEFAULT_CONFIG_PATH;
+
   if (content === null || content === undefined || content.trim() === "") {
     return defaultRepoConfig();
   }
@@ -169,6 +173,7 @@ export function loadConfig(
   if (raw === null || raw === undefined) {
     return defaultRepoConfig();
   }
+
   if (typeof raw !== "object" || Array.isArray(raw)) {
     const found = Array.isArray(raw) ? "a list" : `a ${typeof raw}`;
     throw new ConfigError(
@@ -183,15 +188,18 @@ export function loadConfig(
         `Invalid Hammer config in ${source}: "${key}" is a host-level setting and cannot be set in repo config. Set it as an action input instead.`,
       );
     }
+
     if (!KNOWN_KEYS.has(key)) {
       options.onWarning?.(`Unknown Hammer config key "${key}" in ${source}; ignoring it.`);
     }
   }
 
   const parsed = repoConfigSchema.safeParse(record);
+
   if (!parsed.success) {
     throw new ConfigError(`Invalid Hammer config in ${source}:\n${formatIssues(parsed.error)}`);
   }
+
   return parsed.data;
 }
 
@@ -201,6 +209,7 @@ function clampCap(
   fallback: number,
 ): number {
   if (inputValue === undefined) return repoValue ?? fallback;
+
   return Math.min(repoValue ?? inputValue, inputValue);
 }
 
@@ -209,6 +218,7 @@ function clampOptionalCap(
   inputValue: number | undefined,
 ): number | undefined {
   if (inputValue === undefined) return repoValue;
+
   return Math.min(repoValue ?? inputValue, inputValue);
 }
 

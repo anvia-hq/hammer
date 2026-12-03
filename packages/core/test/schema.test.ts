@@ -36,6 +36,7 @@ describe("validateBatchOutput", () => {
   it("passes a valid batch", () => {
     const result = validateBatchOutput(validBatch());
     expect(result.ok).toBe(true);
+
     if (result.ok) expect(result.value.summary).toContain("null handling");
   });
 
@@ -44,6 +45,7 @@ describe("validateBatchOutput", () => {
       validBatch({ findings: [validFinding({ title: "t".repeat(121) })] }),
     );
     expect(result.ok).toBe(true);
+
     if (result.ok) expect(result.value.findings[0]?.title).toBe(`${"t".repeat(119)}…`);
   });
 
@@ -52,6 +54,7 @@ describe("validateBatchOutput", () => {
       validBatch({ findings: [validFinding({ body: "b".repeat(1501) })] }),
     );
     expect(result.ok).toBe(true);
+
     if (result.ok) expect(result.value.findings[0]?.body).toHaveLength(1500);
   });
 
@@ -60,6 +63,7 @@ describe("validateBatchOutput", () => {
       validBatch({ generalNotes: ["n".repeat(301)], changes: ["c".repeat(161)] }),
     );
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.value.generalNotes[0]).toHaveLength(300);
       expect(result.value.changes?.[0]).toHaveLength(160);
@@ -76,6 +80,7 @@ describe("validateBatchOutput", () => {
     );
     const result = validateBatchOutput(validBatch({ findings }));
     expect(result.ok).toBe(true);
+
     if (result.ok) {
       expect(result.value.findings).toHaveLength(25);
       expect(result.value.findings.map((f) => f.title)).toContain("Finding 25");
@@ -88,12 +93,14 @@ describe("validateBatchOutput", () => {
       validBatch({ generalNotes: ["n1", "n2", "n3", "n4", "n5", "n6"] }),
     );
     expect(result.ok).toBe(true);
+
     if (result.ok) expect(result.value.generalNotes).toHaveLength(5);
   });
 
   it("trims a summary of 601 chars", () => {
     const result = validateBatchOutput(validBatch({ summary: "s".repeat(601) }));
     expect(result.ok).toBe(true);
+
     if (result.ok) expect(result.value.summary).toHaveLength(600);
   });
 
@@ -110,6 +117,7 @@ describe("validateBatchOutput", () => {
     };
     const result = validateBatchOutput(raw);
     expect(result.ok).toBe(false);
+
     if (!result.ok) expect(result.issues[0]?.path).toContain("severity");
   });
 
@@ -117,6 +125,7 @@ describe("validateBatchOutput", () => {
     const raw = { ...validBatch(), findings: [{ ...validFinding(), category: "style" }] };
     const result = validateBatchOutput(raw);
     expect(result.ok).toBe(false);
+
     if (!result.ok) expect(result.issues[0]?.path).toContain("category");
   });
 
@@ -153,6 +162,7 @@ describe("validateBatchOutput", () => {
     });
     const result = validateBatchOutput(JSON.stringify(batch));
     expect(result.ok).toBe(true);
+
     if (result.ok) expect(result.value.findings[0]?.suggestion).toContain(fence);
   });
 
@@ -160,6 +170,7 @@ describe("validateBatchOutput", () => {
     const json = JSON.stringify(validBatch());
     const cut = validateBatchOutput(json.slice(0, json.length - 20));
     expect(cut.ok).toBe(false);
+
     if (!cut.ok) {
       expect(cut.issues[0]?.message).toContain("does not end with }");
       expect(cut.issues[0]?.message).toContain(`${json.length - 20} chars`);
@@ -169,6 +180,7 @@ describe("validateBatchOutput", () => {
   it("returns an issue for invalid JSON strings", () => {
     const result = validateBatchOutput("{not json");
     expect(result.ok).toBe(false);
+
     if (!result.ok) {
       expect(result.issues.length).toBe(1);
       expect(result.issues[0]?.path).toBe("(root)");
@@ -178,6 +190,7 @@ describe("validateBatchOutput", () => {
   it("returns readable path and message per issue without throwing", () => {
     const result = validateBatchOutput({});
     expect(result.ok).toBe(false);
+
     if (!result.ok) {
       for (const issue of result.issues) {
         expect(typeof issue.path).toBe("string");
@@ -216,6 +229,7 @@ describe("details and changes", () => {
     ).toBe(true);
     const many = validateBatchOutput(validBatch({ changes: Array(7).fill("Changed a thing") }));
     expect(many.ok).toBe(true);
+
     if (many.ok) expect(many.value.changes).toHaveLength(6);
   });
 });
@@ -262,6 +276,7 @@ describe("runWithRepair", () => {
     const result = await runWithRepair({ prompt: "review this", generate });
     expect(generate).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({ ok: false, error: "schema_violation" });
+
     if (!result.ok) expect(result.issues.length).toBeGreaterThan(0);
   });
 
@@ -271,6 +286,7 @@ describe("runWithRepair", () => {
     });
     const result = await runWithRepair({ prompt: "review this", generate });
     expect(result).toMatchObject({ ok: false, error: "generate_failed" });
+
     if (!result.ok) expect(result.issues[0]?.message).toContain("model unavailable");
   });
 });

@@ -36,6 +36,7 @@ describe("S1 comment trigger permission", () => {
         getPermission: permission(role),
       });
       expect(decision.run).toBe(false);
+
       if (!decision.run) expect(decision.reason).toBe("insufficient_permission");
     });
   }
@@ -49,6 +50,7 @@ describe("S1 comment trigger permission", () => {
       },
     });
     expect(decision.run).toBe(false);
+
     if (!decision.run) expect(decision.reason).toBe("permission_check_failed");
   });
 
@@ -63,7 +65,9 @@ describe("S1 comment trigger permission", () => {
       },
     });
     expect(decision.run).toBe(false);
+
     if (!decision.run) expect(decision.reason).toBe("bot_sender");
+
     expect(called).toBe(false);
   });
 

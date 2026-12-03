@@ -21,16 +21,20 @@ export async function decideIncrementalScope(
   options: DecideIncrementalScopeOptions,
 ): Promise<IncrementalScopeDecision> {
   const lastSha = options.lastSha;
+
   if (lastSha === undefined || lastSha === null || lastSha === "") {
     return { mode: "full", reason: "no_last_sha" };
   }
+
   if (lastSha === options.headSha) {
     return { mode: "none", reason: "same_sha" };
   }
+
   try {
     if ((await options.isAncestor(lastSha, options.headSha)) === false) {
       return { mode: "full", reason: "not_ancestor" };
     }
+
     const files = await options.compareFiles(lastSha, options.headSha);
     return { mode: "incremental", files, reason: "normal_push" };
   } catch {

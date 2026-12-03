@@ -10,6 +10,7 @@ function tsFiles(dir: URL): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir.pathname, entry.name);
+
     if (entry.isDirectory()) out.push(...tsFiles(new URL(`file://${full}/`)));
     else if (entry.name.endsWith(".ts")) out.push(full);
   }
@@ -25,6 +26,7 @@ describe("S9 no telemetry", () => {
       const lines = text.split("\n");
       lines.forEach((line, i) => {
         if (/\bfetch\s*\(/.test(line)) bad.push(`${file}:${i + 1}: ${line.trim()}`);
+
         if (
           /(node:https?|axios|XMLHttpRequest|undici)/.test(line) &&
           !boundaries.has(path.basename(file))

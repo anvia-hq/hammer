@@ -123,9 +123,9 @@ describe("validateFindings thresholds", () => {
     const result = validateFindings(inputs, [file()], { min_severity: "high" });
     expect(result.inline.map((entry) => entry.finding.severity)).toEqual(["high"]);
     expect(
-      result.dropped
-        .filter((entry) => entry.reason === "below_min_severity")
-        .map((entry) => entry.finding.line),
+      result.dropped.flatMap((entry) =>
+        entry.reason === "below_min_severity" ? [entry.finding.line] : [],
+      ),
     ).toEqual([2, 3]);
   });
 

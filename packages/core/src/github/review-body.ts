@@ -49,33 +49,47 @@ export function renderReviewBody(input: ReviewBodyInput): string {
   const high = count("high");
   const medium = count("medium");
   const low = count("low");
-  const callout =
-    high > 0
-      ? `> [!CAUTION]\n> ${plural(high, "high-severity finding")}, fix before merging.`
-      : medium > 0
-        ? `> [!IMPORTANT]\n> ${plural(medium, "medium-severity finding")} worth addressing before merging.`
-        : `> ℹ️ No critical issues — ${plural(low, "minor suggestion")} inline.`;
-  const blocks = [callout];
-  const changes = (input.changes ?? [])
-    .map((change) => change.replace(/\s+/g, " ").trim())
-    .filter((change) => change !== "");
-  const intro = input.summary?.replace(/\s+/g, " ").trim() ?? "";
-  if (changes.length > 0 || intro !== "") {
-    blocks.push(
-      [
-        "**Reviewed changes**",
-        ...(intro !== "" ? ["", intro] : []),
-        ...(changes.length > 0 ? ["", ...changes.map((change) => `- ${change}`)] : []),
-      ].join("\n"),
-    );
+  let callout: string;
+
+  if (high > 0) {
+    callout = `> [!CAUTION]\n> ${plural(high, "high-severity finding")}, fix before merging.`;
+  } else if (medium > 0) {
+    callout = `> [!IMPORTANT]\n> ${plural(medium, "medium-severity finding")} worth addressing before merging.`;
+  } else {
+    callout = `> ℹ️ No critical issues — ${plural(low, "minor suggestion")} inline.`;
   }
+
+  const blocks = [callout];
+  const changes = (input.changes ?? []).flatMap((change) => {
+    const normalized = change.replace(/\s+/g, " ").trim();
+    return normalized !== "" ? [normalized] : [];
+  });
+  const intro = input.summary?.replace(/\s+/g, " ").trim() ?? "";
+
+  if (changes.length > 0 || intro !== "") {
+    const reviewedLines = ["**Reviewed changes**"];
+
+    if (intro !== "") reviewedLines.push("", intro);
+
+    if (changes.length > 0) {
+      reviewedLines.push("", ...changes.map((change) => `- ${change}`));
+    }
+
+    blocks.push(reviewedLines.join("\n"));
+  }
+
   const counts = (["high", "medium", "low"] as const)
-    .map((severity) => (count(severity) > 0 ? `${count(severity)} ${severity}` : ""))
-    .filter((part) => part !== "")
+    .flatMap((severity) => {
+      const severityCount = count(severity);
+      return severityCount > 0 ? [`${severityCount} ${severity}`] : [];
+    })
     .join(", ");
   const footer = ["🔨 **Hammer**", `${plural(input.findings.length, "finding")} (${counts})`];
+
   if (input.runUrl) footer.push(`[View workflow run](${input.runUrl})`);
+
   if (input.model) footer.push(`Using \`${input.model.replace(/`/g, "")}\``);
+
   blocks.push(footer.join(" | "));
   return blocks.join("\n\n");
 }

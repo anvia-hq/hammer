@@ -78,17 +78,20 @@ const GENERIC_422_MARKERS = ["unprocessable entity", "internal error"];
 
 function errorStatus(error: unknown): number | undefined {
   if (typeof error !== "object" || error === null) return undefined;
+
   const status = (error as { status?: unknown }).status;
   return typeof status === "number" ? status : undefined;
 }
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
+
   return String(error);
 }
 
 function errorDetails(error: unknown): string {
   if (typeof error !== "object" || error === null) return "";
+
   const record = error as Record<string, unknown>;
   const parts: string[] = [];
   const collect = (value: unknown): void => {
@@ -110,13 +113,26 @@ function isGeneric422(message: string): boolean {
   return GENERIC_422_MARKERS.some((marker) => lowered.includes(marker));
 }
 
-function namesAnchor(message: string, details: string, comment: ReviewApiComment): boolean {
+function findAnchorIndex(message: string, details: string, comments: ReviewApiComment[]): number {
   const haystack = `${message.toLowerCase()} ${details}`;
-  return (
-    haystack.includes(comment.path.toLowerCase()) ||
-    haystack.includes('"line"') ||
-    haystack.includes('"start_line"')
+  const hasLineField = (comment: ReviewApiComment): boolean =>
+    haystack.includes(String(comment.line)) ||
+    (comment.start_line !== undefined && haystack.includes(String(comment.start_line)));
+  const exact = comments.findIndex(
+    (comment) => haystack.includes(comment.path.toLowerCase()) && hasLineField(comment),
   );
+
+  if (exact >= 0) return exact;
+
+  const byPath = comments.findIndex((comment) => haystack.includes(comment.path.toLowerCase()));
+
+  if (byPath >= 0) return byPath;
+
+  if (haystack.includes('"line"') || haystack.includes('"start_line"')) {
+    return comments.length > 0 ? 0 : -1;
+  }
+
+  return -1;
 }
 
 function failure(error: ReviewPostErrorCode, message: string): ReviewPostFailure {
@@ -130,10 +146,12 @@ function buildApiComment(entry: PullReviewInlineInput, body: string): ReviewApiC
     side: "RIGHT",
     body,
   };
+
   if (entry.start_line !== undefined && entry.start_line < entry.line) {
     comment.start_line = entry.start_line;
     comment.start_side = "RIGHT";
   }
+
   return comment;
 }
 
@@ -156,16 +174,19 @@ export async function postPullReview(
   deps: PostPullReviewDeps,
 ): Promise<PostPullReviewResult> {
   const event = input.event ?? "COMMENT";
+
   if (event !== "COMMENT") {
     return failure(
       "invalid_event",
       `Unsupported review event "${event}": only COMMENT is allowed.`,
     );
   }
+
   for (const entry of input.inline) {
     if (entry.path === "" || !Number.isInteger(entry.line) || entry.line < 1) {
       return failure("invalid_comment", `Invalid inline comment anchor for "${entry.path}".`);
     }
+
     if (
       entry.start_line !== undefined &&
       (!Number.isInteger(entry.start_line) || entry.start_line < 1)
@@ -181,10 +202,10 @@ export async function postPullReview(
   const summaryBody = sanitizeForPosting(input.body, sanitizeOptions);
   const comments = input.inline.map((entry) => {
     const marker = entry.fingerprints ? `\n${formatFingerprintComment(entry.fingerprints)}` : "";
-    const body = sanitizeForPosting(entry.body, sanitizeOptions).slice(
-      0,
-      MAX_COMMENT_CHARS - marker.length,
-    );
+    const body = sanitizeForPosting(entry.body, {
+      ...sanitizeOptions,
+      maxChars: Math.max(0, MAX_COMMENT_CHARS - marker.length),
+    });
     return buildApiComment(entry, `${body}${marker}`);
   });
   const movedToSummary: MovedToSummaryNote[] = [];
@@ -208,24 +229,31 @@ export async function postPullReview(
     } catch (error) {
       const status = errorStatus(error);
       const message = errorMessage(error);
+
       if (status !== 422) {
         return failure("review_failed", message === "" ? "Pull review request failed." : message);
       }
+
       const details = errorDetails(error);
-      const anchorIndex = comments.findIndex((comment) => namesAnchor(message, details, comment));
+      const anchorIndex = findAnchorIndex(message, details, comments);
+
       if (anchorIndex >= 0) {
         const [removed] = comments.splice(anchorIndex, 1);
+
         if (removed !== undefined) {
           movedToSummary.push({ path: removed.path, line: removed.line, body: removed.body });
         }
+
         continue;
       }
+
       if (isGeneric422(message) && genericRetries < GENERIC_RETRY_SLEEPS_MS.length) {
         const delay = GENERIC_RETRY_SLEEPS_MS[genericRetries] ?? 0;
         genericRetries += 1;
         await sleep(delay);
         continue;
       }
+
       const suffix =
         movedToSummary.length > 0
           ? ` Moved ${movedToSummary.length} comment(s) to the summary as general notes.`

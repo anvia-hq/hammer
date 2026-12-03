@@ -52,6 +52,7 @@ export function sanitizeSummaryText(value: string): string {
 
 function lastShaLine(headSha: string | null | undefined): string | null {
   if (headSha === undefined || headSha === null || headSha === "") return null;
+
   return `<!-- hammer:last-sha=${headSha} -->`;
 }
 
@@ -63,9 +64,11 @@ function severityLabel(severity: Finding["severity"]): string {
 
 function describeFile(file: SummaryScopeFile): string {
   const path = sanitizeSummaryText(file.path);
+
   if (file.status === "renamed" && file.previousPath !== undefined && file.previousPath !== "") {
     return `- \`${sanitizeSummaryText(file.previousPath)}\` → \`${path}\` — renamed`;
   }
+
   return `- \`${path}\` — ${sanitizeSummaryText(file.status)}`;
 }
 
@@ -75,7 +78,9 @@ function tableCell(value: string): string {
 
 function findingFileCell(finding: Finding, options: RenderSummaryOptions): string {
   const label = `${tableCell(finding.path)}:${finding.line}`;
+
   if (!options.repoUrl || !options.headSha || !SAFE_LINK_PATH.test(finding.path)) return label;
+
   const anchor =
     finding.startLine !== undefined && finding.startLine < finding.line
       ? `L${finding.startLine}-L${finding.line}`
@@ -94,17 +99,23 @@ function detailsBlock(summary: string, entries: string[]): string[] {
 
 function renderDiagnosticNote(options: RenderSummaryOptions): string | null {
   const parts: string[] = [];
+
   if (options.finishReason !== undefined && options.finishReason !== "") {
     parts.push(`model finish reason: ${sanitizeSummaryText(options.finishReason)}`);
   }
+
   if (options.outputChars !== undefined) {
     parts.push(`received ${options.outputChars.toLocaleString("en-US")} chars`);
   }
+
   if (options.repairOutcome !== undefined && options.repairOutcome !== "") {
     parts.push(sanitizeSummaryText(options.repairOutcome));
   }
+
   if (parts.length === 0) return null;
+
   if (options.model) parts.push(`model: ${sanitizeSummaryText(options.model)}`);
+
   return `> [!NOTE]\n> Incomplete run: ${parts.join(" · ")}.`;
 }
 
@@ -127,19 +138,23 @@ const SUMMARY_SLACK = 300;
 
 function capEntries(entries: string[], cap: number): string[] {
   if (entries.length <= cap) return entries;
+
   return [...entries.slice(0, cap), `- … and ${entries.length - cap} more`];
 }
 
 export function renderSummaryBody(options: RenderSummaryOptions): string {
   const limit = MAX_COMMENT_CHARS - SUMMARY_SLACK;
   let body = renderSummaryWithCaps(options, FULL_CAPS);
+
   if (body.length <= limit) return body;
+
   const order = ["files", "filtered", "skipped", "notReviewed"] as const;
   const caps = { ...FULL_CAPS };
   for (const key of order) {
     for (const step of CAP_STEPS) {
       caps[key] = step;
       body = renderSummaryWithCaps(options, caps);
+
       if (body.length <= limit) return body;
     }
   }
@@ -149,6 +164,7 @@ export function renderSummaryBody(options: RenderSummaryOptions): string {
 function renderSummaryWithCaps(options: RenderSummaryOptions, caps: ListCaps): string {
   const lines: string[] = [SUMMARY_MARKER, "### Hammer Review", ""];
   const incomplete = options.reviewError !== undefined;
+
   if (options.reviewError !== undefined) {
     lines.push(
       "> [!WARNING]",
@@ -157,32 +173,42 @@ function renderSummaryWithCaps(options: RenderSummaryOptions, caps: ListCaps): s
       "",
     );
   }
+
   const diagnostic = renderDiagnosticNote(options);
+
   if (diagnostic !== null && (incomplete || options.findings !== undefined)) {
     lines.push(diagnostic, "");
   }
+
   if (options.findings !== undefined && !incomplete) {
     const high = options.findings.filter((finding) => finding.severity === "high").length;
     lines.push(
       `${options.findings.length} findings (${high} high)${options.partial ? " · partial" : ""}`,
       "",
     );
+
     if (high > 0)
       lines.push(
         "> [!CAUTION]",
         `> ${high} high-severity issue(s) should be fixed before merge.`,
         "",
       );
-    if (options.findings.length === 0 && !options.error)
-      lines.push(
-        options.partial
-          ? "No issues found in the completed portion."
-          : (options.filtered?.length ?? 0) > 0
-            ? "No issues at or above the configured severity. The findings below were filtered out."
-            : "No issues found.",
-        "",
-      );
+
+    if (options.findings.length === 0 && !options.error) {
+      let message = "No issues found.";
+
+      if (options.partial) {
+        message = "No issues found in the completed portion.";
+      } else if ((options.filtered?.length ?? 0) > 0) {
+        message =
+          "No issues at or above the configured severity. The findings below were filtered out.";
+      }
+
+      lines.push(message, "");
+    }
+
     if (options.summary) lines.push(`**What this PR does:** ${options.summary}`, "");
+
     if (options.findings.length > 0) {
       lines.push("| Severity | File | Finding |", "| --- | --- | --- |");
       for (const finding of options.findings) {
@@ -193,20 +219,24 @@ function renderSummaryWithCaps(options: RenderSummaryOptions, caps: ListCaps): s
       lines.push("");
     }
   }
+
   if (options.error)
     lines.push(
       `Review error: ${options.error}`,
       options.runUrl ? `Run: ${options.runUrl}` : "",
       "",
     );
+
   if (options.unverified && !incomplete && (options.findings?.length ?? 0) > 0)
     lines.push(
       "> [!NOTE]",
       "> Not verified: the verifier did not finish, so these findings were not double-checked.",
       "",
     );
+
   if (options.generalNotes?.length)
     lines.push("General notes:", "", ...options.generalNotes.map((note) => `- ${note}`), "");
+
   const files = options.files;
   const skipped = options.skipped ?? [];
   const notReviewed = options.notReviewed ?? [];
@@ -215,20 +245,29 @@ function renderSummaryWithCaps(options: RenderSummaryOptions, caps: ListCaps): s
       ? `Not reviewed: ${files.length} file${files.length === 1 ? "" : "s"} in scope`
       : `Reviewed ${files.length} file${files.length === 1 ? "" : "s"}${options.headSha ? ` at \`${options.headSha.slice(0, 7)}\`` : ""}`,
   ];
+
   if (skipped.length > 0) footer.push(`skipped ${skipped.length}`);
+
   if (notReviewed.length > 0) footer.push(`not reviewed ${notReviewed.length}`);
+
   if ((options.duplicates ?? 0) > 0) footer.push(`already reported ${options.duplicates}`);
+
   if ((options.resolvedThreads ?? 0) > 0)
     footer.push(
       `resolved ${options.resolvedThreads} earlier thread${options.resolvedThreads === 1 ? "" : "s"}`,
     );
+
   if (options.model) footer.push(options.model);
+
   if (options.tokens !== undefined) footer.push(formatTokens(options.tokens));
+
   if (options.costUsd != null) footer.push(`$${options.costUsd.toFixed(4)}`);
+
   lines.push(footer.join(" · "), "");
   const fileEntries =
     files.length === 0 ? ["_No files in scope._"] : capEntries(files.map(describeFile), caps.files);
   lines.push(...detailsBlock(`Files in scope (${files.length})`, fileEntries));
+
   if (skipped.length > 0) {
     lines.push(
       "",
@@ -244,6 +283,7 @@ function renderSummaryWithCaps(options: RenderSummaryOptions, caps: ListCaps): s
       ),
     );
   }
+
   if (notReviewed.length > 0) {
     lines.push(
       "",
@@ -259,7 +299,9 @@ function renderSummaryWithCaps(options: RenderSummaryOptions, caps: ListCaps): s
       ),
     );
   }
+
   const filtered = options.filtered ?? [];
+
   if (filtered.length > 0) {
     lines.push(
       "",
@@ -275,10 +317,13 @@ function renderSummaryWithCaps(options: RenderSummaryOptions, caps: ListCaps): s
       ),
     );
   }
+
   const shaLine = lastShaLine(options.headSha);
+
   if (shaLine !== null) {
     lines.push("", shaLine);
   }
+
   return `${lines.join("\n")}\n`;
 }
 
@@ -305,13 +350,17 @@ export async function upsertSummaryComment(
   const sha = /<!--\s*hammer:last-sha=([0-9a-f]{4,64})\s*-->\s*$/i.exec(body)?.[1];
   const metadata = `${SUMMARY_MARKER}\n`;
   const state = sha ? `\n<!-- hammer:last-sha=${sha} -->` : "";
-  body = `${metadata}${sanitizeForPosting(body, options.sanitizeOptions)
-    .replace(/^\n/, "")
-    .slice(0, MAX_COMMENT_CHARS - metadata.length - state.length)}${state}`;
+  const sanitized = sanitizeForPosting(body, {
+    ...options.sanitizeOptions,
+    maxChars: Math.max(0, MAX_COMMENT_CHARS - metadata.length - state.length),
+  }).replace(/^\n/, "");
+  body = `${metadata}${sanitized}${state}`;
+
   if (existingId !== undefined) {
     await updateComment(existingId, body);
     return { id: existingId, action: "updated" };
   }
+
   const created = await createComment(body);
   return { id: created.id, action: "created" };
 }

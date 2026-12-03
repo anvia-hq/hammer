@@ -16,17 +16,23 @@ const gatewayEntrySchema = z.object({
 });
 const gatewayModelsSchema = z.object({ data: z.array(z.unknown()) });
 
-// Gateways such as OpenRouter list USD per token; the catalog is USD per million tokens.
 export function parseGatewayCatalog(payload: unknown): PriceCatalog {
   const models = gatewayModelsSchema.safeParse(payload);
+
   if (!models.success) return {};
+
   const catalog: PriceCatalog = {};
   for (const raw of models.data.data) {
     const entry = gatewayEntrySchema.safeParse(raw);
+
     if (!entry.success || !entry.data.pricing) continue;
+
     const { prompt, completion } = entry.data.pricing;
+
     if (!Number.isFinite(prompt) || !Number.isFinite(completion)) continue;
+
     if (prompt < 0 || completion < 0 || (prompt === 0 && completion === 0)) continue;
+
     catalog[entry.data.id] = { input: prompt * 1_000_000, output: completion * 1_000_000 };
   }
   return catalog;
@@ -44,7 +50,9 @@ export async function fetchGatewayCatalog(
       headers: { authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
     });
+
     if (!response.ok) return {};
+
     return parseGatewayCatalog(await response.json());
   } catch {
     return {};
@@ -59,7 +67,9 @@ export function resolvePricing(
   const overrides = override ? catalogSchema.parse(JSON.parse(override)) : {};
   const gatewayId = model.slice(model.indexOf("/") + 1);
   const price = overrides[model] ?? gateway?.[gatewayId] ?? catalogSchema.parse(prices)[model];
+
   if (!price) return undefined;
+
   return (_model, usage) => {
     const rate =
       price.long_context && usage.inputTokens > price.long_context.above_tokens

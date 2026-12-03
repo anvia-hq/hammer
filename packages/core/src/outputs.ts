@@ -23,11 +23,13 @@ export interface ActionOutputs {
 
 function normalizeTokens(tokens: number | undefined): string {
   if (tokens === undefined || !Number.isFinite(tokens)) return "0";
+
   return String(Math.max(0, Math.floor(tokens)));
 }
 
 function normalizeCost(costUsd: number | null | undefined): string {
   if (costUsd === null || costUsd === undefined || !Number.isFinite(costUsd)) return "";
+
   return String(costUsd);
 }
 
@@ -87,17 +89,29 @@ function escapeTableCell(value: string): string {
 function droppedCell(droppedByReason: Record<string, number>): string {
   const entries = Object.entries(droppedByReason)
     .filter((entry) => Number.isFinite(entry[1]) && entry[1] !== 0)
-    .sort((left, right) => (left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0));
+    .sort((left, right) => {
+      if (left[0] < right[0]) return -1;
+
+      if (left[0] > right[0]) return 1;
+
+      return 0;
+    });
   const total = entries.reduce((sum, entry) => sum + Math.max(0, Math.floor(entry[1])), 0);
+
   if (entries.length === 0) return String(total);
+
   const reasons = entries.map((entry) => `${entry[0]}: ${entry[1]}`).join(", ");
   return `${total} (${reasons})`;
 }
 
 function notReviewedCell(files: JobSummaryNotReviewedFile[]): string {
   if (files.length === 0) return "0";
+
   const listed = files
-    .map((file) => `${escapeTableCell(file.path)} — ${escapeTableCell(file.reason)}`)
+    .map(
+      (file) =>
+        `${escapeTableCell(sanitizeForPosting(file.path))} — ${escapeTableCell(sanitizeForPosting(file.reason))}`,
+    )
     .join("<br />");
   return `${files.length}<br />${listed}`;
 }
@@ -117,16 +131,19 @@ export function renderJobSummaryMarkdown(input: RenderJobSummaryInput = {}): str
       ? "n/a"
       : `$${input.costUsd}`;
   const partial =
-    input.partial === true ? `yes${input.partialReason ? ` — ${input.partialReason}` : ""}` : "no";
+    input.partial === true
+      ? `yes${input.partialReason ? ` — ${sanitizeForPosting(input.partialReason)}` : ""}`
+      : "no";
 
   const lines: string[] = [];
+
   if (input.skipped !== null && input.skipped !== undefined) {
     lines.push("## Hammer Review (skipped)", "");
     const code =
       input.skipped.code !== null && input.skipped.code !== undefined && input.skipped.code !== ""
         ? ` [${input.skipped.code}]`
         : "";
-    lines.push(`Skipped:${code} ${escapeTableCell(input.skipped.reason)}`, "");
+    lines.push(`Skipped:${code} ${escapeTableCell(sanitizeForPosting(input.skipped.reason))}`, "");
   } else {
     lines.push("## Hammer Review", "");
   }
@@ -140,13 +157,15 @@ export function renderJobSummaryMarkdown(input: RenderJobSummaryInput = {}): str
   }
 
   lines.push("| Metric | Value |", "| --- | --- |");
+
   if (input.skipped !== null && input.skipped !== undefined) {
     const code =
       input.skipped.code !== null && input.skipped.code !== undefined && input.skipped.code !== ""
         ? ` [${input.skipped.code}]`
         : "";
-    lines.push(row("Skipped", `${input.skipped.reason}${code}`));
+    lines.push(row("Skipped", `${sanitizeForPosting(input.skipped.reason)}${code}`));
   }
+
   lines.push(row("Posted inline", String(postedInline)));
   lines.push(row("General notes", String(generalNotes)));
   lines.push(`| Dropped | ${escapeTableCell(droppedCell(input.droppedByReason ?? {}))} |`);

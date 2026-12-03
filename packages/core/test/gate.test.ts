@@ -9,6 +9,7 @@ describe("decideExitCode", () => {
       findings: [{ severity: "high" }, { severity: "medium" }, { severity: "low" }],
     });
     expect(result.ok).toBe(true);
+
     if (result.ok) expect(result.exitCode).toBe(0);
   });
 
@@ -69,6 +70,7 @@ describe("decideExitCode", () => {
   it("returns a coded error for invalid fail_on values", () => {
     const result = decideExitCode({ failOn: "critical", findings: [] });
     expect(result.ok).toBe(false);
+
     if (!result.ok) {
       expect(result.error).toBe("invalid_fail_on");
       expect(result.message).toContain("critical");
