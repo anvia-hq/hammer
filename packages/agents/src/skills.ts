@@ -1,4 +1,7 @@
 import { loadSkills, skill, type SkillSet } from "@anvia/core/skills";
+import { z } from "zod";
+
+import type { ReviewerToolDefinition } from "./backend";
 
 const READ_ONLY_SKILL_TOOLS = new Set(["get_skill_instructions", "get_skill_reference"]);
 
@@ -56,3 +59,39 @@ export async function loadReviewSkills(
 }
 
 export type { SkillSet };
+
+export const SKILL_INSTRUCTIONS_TOOL = "get_skill_instructions";
+export const SKILL_REFERENCE_TOOL = "get_skill_reference";
+
+export interface AnviaSkillTool {
+  name: string;
+  call(input: unknown): unknown;
+}
+
+export function skillToolDefinitions(tools: AnviaSkillTool[]): ReviewerToolDefinition[] {
+  const instructions = tools.find((entry) => entry.name === SKILL_INSTRUCTIONS_TOOL);
+  const reference = tools.find((entry) => entry.name === SKILL_REFERENCE_TOOL);
+  const definitions: ReviewerToolDefinition[] = [];
+
+  if (instructions !== undefined) {
+    const schema = z.object({ skillName: z.string() });
+    definitions.push({
+      name: SKILL_INSTRUCTIONS_TOOL,
+      description: "Load the instructions of an available skill.",
+      inputSchema: schema,
+      execute: async (input) => instructions.call(schema.parse(input)),
+    });
+  }
+
+  if (reference !== undefined) {
+    const schema = z.object({ skillName: z.string(), referencePath: z.string() });
+    definitions.push({
+      name: SKILL_REFERENCE_TOOL,
+      description: "Load one reference file of an available skill.",
+      inputSchema: schema,
+      execute: async (input) => reference.call(schema.parse(input)),
+    });
+  }
+
+  return definitions;
+}
