@@ -9,13 +9,12 @@ import {
   type CreateReviewPayload,
 } from "@anvia/hammer-core";
 import type {
-  ClaudeQueryFn,
-  CodexExecFn,
-  CodexExecParams,
   ReviewBackend,
   ReviewConversationOptions,
   ReviewPipelineInput,
 } from "@anvia/hammer-agents";
+import type { ClaudeQueryFn } from "@anvia/hammer-claude";
+import type { CodexExecFn, CodexExecParams } from "@anvia/hammer-codex";
 import { claudeSdkEnv, codexEnv, codexMcpEntry, runAction, type ActionRuntime } from "../src/run";
 import type { GitHubPort, IssueComment, PullRequest } from "../src/github";
 import { cleanup } from "../src/post";

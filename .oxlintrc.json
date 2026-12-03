@@ -35,9 +35,19 @@
                 "allow": ["agents", "core"]
               },
               {
+                "name": "claude",
+                "files": ["packages/claude/**"],
+                "allow": ["claude", "agents", "core"]
+              },
+              {
+                "name": "codex",
+                "files": ["packages/codex/**"],
+                "allow": ["codex", "agents", "core"]
+              },
+              {
                 "name": "shells",
                 "files": ["packages/action/**", "eval/**"],
-                "allow": ["shells", "agents", "core"]
+                "allow": ["shells", "claude", "codex", "agents", "core"]
               }
             ]
           }

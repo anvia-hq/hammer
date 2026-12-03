@@ -15,9 +15,9 @@ import {
   type ClaudePlatformPackage,
 } from "../src/claude-binary";
 
-const AGENTS_PACKAGE = new URL("../../agents/package.json", import.meta.url);
+const CLAUDE_PACKAGE = new URL("../../claude/package.json", import.meta.url);
 const SDK_PACKAGE = new URL(
-  "../../agents/node_modules/@anthropic-ai/claude-agent-sdk/package.json",
+  "../../claude/node_modules/@anthropic-ai/claude-agent-sdk/package.json",
   import.meta.url,
 );
 
@@ -58,8 +58,8 @@ function serving(tarball: Buffer) {
 
 describe("claude binary provisioning table", () => {
   it("pins the version of the installed Claude Agent SDK", async () => {
-    const agents = await readJson(AGENTS_PACKAGE);
-    const dependencies = agents["dependencies"] as Record<string, string>;
+    const claudePkg = await readJson(CLAUDE_PACKAGE);
+    const dependencies = claudePkg["dependencies"] as Record<string, string>;
     expect(dependencies["@anthropic-ai/claude-agent-sdk"]).toBe(CLAUDE_SDK_VERSION);
     expect(CLAUDE_SDK_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
