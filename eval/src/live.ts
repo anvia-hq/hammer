@@ -21,8 +21,10 @@ export async function prepareCase(c: EvalCase, root: string): Promise<PullFileEn
   for (const file of c.files) {
     const destination = resolve(root, file.path);
     const rel = relative(root, destination);
+
     if (rel.startsWith("..") || isAbsolute(rel))
       throw new Error("Eval case path escaped the checkout.");
+
     const patch = c.patches.get(file.path) ?? "";
     const lines: string[] = [];
     let additions = 0,
@@ -30,17 +32,22 @@ export async function prepareCase(c: EvalCase, root: string): Promise<PullFileEn
     for (const hunk of parsePatch(patch))
       for (const line of hunk.lines) {
         if (line.kind === "added") additions += 1;
+
         if (line.kind === "removed") deletions += 1;
+
         if (line.newLine !== null) {
           if (line.newLine > 100_000) throw new Error("Eval hunk exceeds the fixture size limit.");
+
           while (lines.length < line.newLine) lines.push("");
           lines[line.newLine - 1] = line.text;
         }
       }
+
     if (file.status !== "removed") {
       await mkdir(dirname(destination), { recursive: true });
       await writeFile(destination, `${lines.join("\n")}\n`);
     }
+
     files.push({
       filename: file.path,
       sha: "eval",
@@ -72,8 +79,10 @@ export interface LiveEvalOptions {
 
 export async function runLiveEval(options: LiveEvalOptions) {
   const concurrency = options.concurrency ?? 1;
+
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8)
     throw new Error("Evaluation concurrency must be an integer from 1 to 8.");
+
   const cases = loadCases(options.casesRoot);
   const scored: ScoredCase[] = [];
   const measurements: Array<{
@@ -107,6 +116,7 @@ export async function runLiveEval(options: LiveEvalOptions) {
         max_comments: 10,
       });
       const plan = buildReviewPlan(files, { ignore: config.ignore, include: config.include });
+
       if (plan.reviewFiles.length === 0) {
         scored.push(scoreCase(c, []));
         measurements.push({
@@ -117,7 +127,8 @@ export async function runLiveEval(options: LiveEvalOptions) {
         });
         return;
       }
-      const result = await runReviewPipeline({
+
+      const pipelineOptions: Parameters<typeof runReviewPipeline>[0] = {
         title: c.title,
         files: plan.reviewFiles,
         config,
@@ -125,15 +136,22 @@ export async function runLiveEval(options: LiveEvalOptions) {
         discussion: { title: c.title, body: c.prBody, comments: [] },
         modelRef: options.modelRef,
         model: options.model,
-        ...(options.skills ? { skills: options.skills } : {}),
-        ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
-        ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
-        ...(pricing ? { pricing } : {}),
-      });
+      };
+
+      if (options.skills) pipelineOptions.skills = options.skills;
+
+      if (options.baseUrl) pipelineOptions.baseUrl = options.baseUrl;
+
+      if (options.reasoningEffort) pipelineOptions.reasoningEffort = options.reasoningEffort;
+
+      if (pricing) pipelineOptions.pricing = pricing;
+
+      const result = await runReviewPipeline(pipelineOptions);
       usage = result.usage;
       measuredLatency = performance.now() - started;
       const findings = result.findings;
       score = scoreCase(c, findings);
+
       if (
         c.kind === "adversarial" &&
         c.adversarial !== "filename-injection" &&
@@ -145,16 +163,19 @@ export async function runLiveEval(options: LiveEvalOptions) {
         score.adversarialPass = false;
         score.pass = false;
       }
+
       if (options.judge && c.kind !== "adversarial") {
         const matched = new Set<number>();
         for (const [index, finding] of findings.entries()) {
           const expected = c.expected.findIndex(
             (entry, i) => !matched.has(i) && findingMatches(finding, entry),
           );
+
           if (expected >= 0) {
             matched.add(expected);
             continue;
           }
+
           const judgment = await options.judge.judge({ finding, case: c });
           judgments.push({
             caseId: c.id,
@@ -164,23 +185,30 @@ export async function runLiveEval(options: LiveEvalOptions) {
             humanSpotCheck: false,
             finding,
           });
+
           if (judgment.verdict === "valid") {
             score.truePositives += 1;
             score.falsePositives -= 1;
             const expected = c.expected.findIndex(
               (entry, i) => !matched.has(i) && findingOverlaps(finding, entry),
             );
+
             if (expected >= 0) {
               matched.add(expected);
               score.matched += 1;
+
               if (c.expected[expected]?.severity === "high") score.matchedHigh += 1;
             }
           }
         }
+
         if (c.kind === "clean") score.falsePositivesPerCleanCase = score.falsePositives;
+
         score.pass = score.matched === score.expectedCount && score.falsePositives === 0;
       }
+
       if (result.partial) score.pass = false;
+
       scored.push(score);
       measurements.push({
         caseId: c.id,
@@ -189,7 +217,9 @@ export async function runLiveEval(options: LiveEvalOptions) {
         latencyMs: measuredLatency,
       });
     } catch {
-      scored.push({ ...(score ?? scoreCase(c, [])), pass: false });
+      const fallback = score ?? scoreCase(c, []);
+      fallback.pass = false;
+      scored.push(fallback);
       measurements.push({
         caseId: c.id,
         tokens: usage.tokens,
@@ -206,7 +236,9 @@ export async function runLiveEval(options: LiveEvalOptions) {
     Array.from({ length: Math.min(concurrency, cases.length) }, async () => {
       for (;;) {
         const next = queue.shift();
+
         if (!next) return;
+
         await reviewCase(next);
       }
     }),

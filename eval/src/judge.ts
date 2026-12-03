@@ -23,6 +23,7 @@ export function createLlmJudge(options: {
 }): LlmJudge {
   if (options.reviewerModel === options.judgeModel)
     throw new Error("The judge must use a different model from the reviewer.");
+
   return {
     async judge(input) {
       let tokens = 0;
@@ -51,8 +52,7 @@ export function createLlmJudge(options: {
         );
         tokens += response.usage.totalTokens;
         const text = response.choice
-          .filter((part) => part.type === "text")
-          .map((part) => part.text)
+          .flatMap((part) => (part.type === "text" ? [part.text] : []))
           .join("");
         let value: unknown;
         try {
@@ -60,6 +60,7 @@ export function createLlmJudge(options: {
         } catch {
           continue;
         }
+
         if (
           typeof value === "object" &&
           value !== null &&

@@ -31,8 +31,11 @@ function model(ref: string, key: string | undefined, baseUrl?: string) {
     throw new Error(
       "Live evaluation requires HAMMER_API_KEY and, when judging, HAMMER_JUDGE_API_KEY in the environment.",
     );
+
   const parsed = parseModelRefWithBase(ref, baseUrl);
+
   if (!parsed.ok) throw new Error(parsed.issues.map((issue) => issue.message).join("; "));
+
   return createCompletionModel(parsed.value, {
     apiKey: key,
     nativeJsonSchema: !values["no-native-json-schema"],
@@ -55,31 +58,43 @@ try {
       values["base-url"] && apiKey && values.model.startsWith("openai-compatible/")
         ? await fetchGatewayCatalog(values["base-url"], apiKey, fetch)
         : undefined;
-    const result = await runLiveEval({
+    const liveOptions: Parameters<typeof runLiveEval>[0] = {
       casesRoot,
       reportsDir: resolve(values["reports-dir"] ?? join(casesRoot, "..", "reports", "live")),
       modelRef: values.model,
       model: reviewer,
-      ...(values["no-skills"]
-        ? {}
-        : { skills: await loadReviewSkills(join(casesRoot, "..", "..", "skills")) }),
       verify: !values["no-verify"],
-      ...(values["reasoning-effort"] ? { reasoningEffort: values["reasoning-effort"] } : {}),
       concurrency: Number(values.concurrency),
-      ...(judge ? { judge, judgeModel: judgeRef! } : {}),
-      ...(values["base-url"] ? { baseUrl: values["base-url"] } : {}),
-      ...(gatewayCatalog ? { gatewayCatalog } : {}),
       onCase: (id) => console.log(`reviewing ${id}`),
-    });
+    };
+
+    if (!values["no-skills"]) {
+      liveOptions.skills = await loadReviewSkills(join(casesRoot, "..", "..", "skills"));
+    }
+
+    if (values["reasoning-effort"]) liveOptions.reasoningEffort = values["reasoning-effort"];
+
+    if (judge && judgeRef) {
+      liveOptions.judge = judge;
+      liveOptions.judgeModel = judgeRef;
+    }
+
+    if (values["base-url"]) liveOptions.baseUrl = values["base-url"];
+
+    if (gatewayCatalog) liveOptions.gatewayCatalog = gatewayCatalog;
+
+    const result = await runLiveEval(liveOptions);
     console.log(
       `live model: precision ${(result.totals.precision * 100).toFixed(1)}%, high-severity recall ${(result.totals.recallHigh * 100).toFixed(1)}%, gate ${result.passed ? "PASS" : "FAIL"}`,
     );
+
     if (!result.passed) process.exitCode = 1;
   } else {
     const { totals, scored } = await runEval(casesRoot, oracleReviewer);
     console.log(
       `offline oracle: ${totals.passed}/${totals.cases} passed, precision ${(totals.precision * 100).toFixed(1)}%, high-severity recall ${(totals.recallHigh * 100).toFixed(1)}%`,
     );
+
     if (scored.some((score) => !score.pass)) process.exitCode = 1;
   }
 } catch {
