@@ -42,8 +42,11 @@ const toolHost = createServer((request, response) => {
     response.writeHead(status, { "content-type": "application/json" });
     response.end(JSON.stringify(body));
   };
+
   if (request.headers.authorization !== "Bearer smoke-token") return send(401, { error: "x" });
+
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
+
   if (request.method === "GET" && url.pathname === "/tools")
     return send(200, {
       tools: toolNames.map((name) => ({
@@ -52,6 +55,7 @@ const toolHost = createServer((request, response) => {
         inputSchema: { type: "object" },
       })),
     });
+
   if (request.method === "POST" && url.pathname === "/call") {
     const chunks = [];
     request.on("data", (chunk) => chunks.push(chunk));
@@ -61,6 +65,7 @@ const toolHost = createServer((request, response) => {
     });
     return;
   }
+
   send(404, { error: "not found" });
 });
 await new Promise((resolve) => toolHost.listen(0, "127.0.0.1", resolve));
@@ -117,16 +122,15 @@ const mcpOut = await new Promise((resolve, reject) => {
   child.stdin.end(handshake);
 });
 toolHost.close();
-const replies = mcpOut
-  .split("\n")
-  .filter(Boolean)
-  .map((line) => JSON.parse(line));
+const replies = mcpOut.split("\n").flatMap((line) => (line ? [JSON.parse(line)] : []));
 const listed = replies.find((reply) => reply.id === 2)?.result?.tools ?? [];
 const called = replies.find((reply) => reply.id === 3)?.result?.content?.[0]?.text ?? "";
+
 if (listed.length !== 6 || !listed.some((tool) => tool.name === "read_file")) {
   console.error(`codex-mcp listed ${listed.length} tools instead of Hammer's six`);
   process.exit(1);
 }
+
 if (!called.includes("export const retry = 1;")) {
   console.error("codex-mcp did not answer a read_file call");
   process.exit(1);
@@ -150,9 +154,11 @@ const out = execFileSync(process.execPath, [bundle], {
   env,
   timeout: 30_000,
 });
+
 if (!out.includes("[hammer]")) {
   console.error("bundle did not print the expected no-op line");
   process.exit(1);
 }
+
 rmSync(directory, { recursive: true, force: true });
 console.log("smoke ok: no-op exit 0, no node_modules require, codex MCP server handshake");

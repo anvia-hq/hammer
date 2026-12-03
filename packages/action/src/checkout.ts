@@ -16,20 +16,28 @@ export async function extractArchive(archive: Buffer, directory: string): Promis
   unpack.on("entry", (header, stream, next) => {
     void (async () => {
       const parts = header.name.split("/");
+
       if (
         parts.some((part) => part === "..") ||
         posix.isAbsolute(header.name) ||
         header.name.includes("\\")
       )
         throw new Error("Unsafe archive path.");
+
       const path = parts.slice(1).join("/");
       const destination = resolve(directory, path);
       const rel = relative(resolve(directory), destination);
+
       if (rel.startsWith("..") || isAbsolute(rel))
         throw new Error("Archive path escaped the checkout.");
+
       bytes += header.size ?? 0;
+
       if (bytes > 512 * 1024 * 1024) throw new Error("Archive exceeds the checkout size limit.");
-      if (path && header.type === "directory") await mkdir(destination, { recursive: true });
+
+      if (path && header.type === "directory" && !parts.includes(".git"))
+        await mkdir(destination, { recursive: true });
+
       if (
         path &&
         header.type === "file" &&
@@ -39,6 +47,7 @@ export async function extractArchive(archive: Buffer, directory: string): Promis
         const chunks: Buffer[] = [];
         for await (const chunk of stream) {
           if (!Buffer.isBuffer(chunk)) throw new Error("Invalid archive chunk.");
+
           chunks.push(chunk);
         }
         await mkdir(join(destination, ".."), { recursive: true });
@@ -50,6 +59,7 @@ export async function extractArchive(archive: Buffer, directory: string): Promis
           stream.on("error", reject);
         });
       }
+
       next();
     })().catch((error: Error) => unpack.destroy(error));
   });
@@ -86,7 +96,8 @@ export async function checkoutHead(
       !("code" in error) ||
       error.code !== "ENOENT"
     )
-      throw new Error("Read-only git checkout failed.");
+      throw new Error("Read-only git checkout failed.", { cause: error });
+
     await rm(options.directory, { recursive: true, force: true });
     await mkdir(options.directory, { recursive: true });
     await extractArchive(await archive(), options.directory);

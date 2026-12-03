@@ -17,8 +17,6 @@ export interface CodexPlatformPackage {
 
 const REGISTRY = "https://registry.npmjs.org";
 
-// The platform packages are published as `@openai/codex` with a per-platform version suffix, and
-// vendored under `<package>/vendor/<target triple>/bin/codex`.
 function platformPackage(input: {
   tag: string;
   triple: string;
@@ -37,8 +35,6 @@ function platformPackage(input: {
   };
 }
 
-// One row per optionalDependency of @openai/codex, pinned to the same version. The Linux binaries
-// are the static musl builds, so one row covers glibc and musl runners.
 export const CODEX_PLATFORM_PACKAGES: Record<string, CodexPlatformPackage> = {
   "linux-x64": platformPackage({
     tag: "linux-x64",
@@ -135,15 +131,21 @@ export interface CodexProvisionOptions {
 }
 
 export async function provisionCodexBinary(options: CodexProvisionOptions): Promise<string> {
-  const query: CodexPlatformQuery = {
-    ...(options.platform !== undefined ? { platform: options.platform } : {}),
-    ...(options.arch !== undefined ? { arch: options.arch } : {}),
-  };
+  const query: CodexPlatformQuery = {};
+
+  if (options.platform !== undefined) query.platform = options.platform;
+
+  if (options.arch !== undefined) query.arch = options.arch;
+
   const packages = options.packages ?? CODEX_PLATFORM_PACKAGES;
   const key = codexPlatformKey(query);
+
   if (key === null) throw unsupportedPlatform(query);
+
   const entry = packages[key];
+
   if (entry === undefined) throw unsupportedPlatform(query);
+
   try {
     return await provisionNpmBinary({
       directory: join(options.temp, "hammer-codex", CODEX_CLI_VERSION, key),
@@ -161,6 +163,7 @@ export async function provisionCodexBinary(options: CodexProvisionOptions): Prom
     });
   } catch (error) {
     if (error instanceof BinarySetupError) throw new CodexSetupError(error.code, error.message);
+
     throw error;
   }
 }

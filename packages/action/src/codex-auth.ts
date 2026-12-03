@@ -35,11 +35,11 @@ function nonEmpty(value: unknown): boolean {
   return typeof value === "string" && value.trim() !== "";
 }
 
-// Codex reads the tokens Codex wrote; anything else in the file stays out of the document Hammer
-// writes, so a pasted literal never lands on the runner beyond the three fields it needs.
 export function parseCodexAuth(raw: string): CodexCredentials {
   const trimmed = raw.trim();
+
   if (trimmed === "") throw new CodexAuthError(`codex-auth-json is empty. ${SETUP}`);
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
@@ -48,18 +48,24 @@ export function parseCodexAuth(raw: string): CodexCredentials {
       `codex-auth-json is not valid JSON. Paste the whole ~/.codex/auth.json file. ${SETUP}`,
     );
   }
+
   if (!isObject(parsed))
     throw new CodexAuthError(`codex-auth-json must be a JSON object. ${SETUP}`);
+
   const tokens = parsed["tokens"];
+
   if (!isObject(tokens))
     throw new CodexAuthError(
       `codex-auth-json has no "tokens" object, so it is not the file "codex login --device-auth" writes. ${SETUP}`,
     );
+
   const missing = CODEX_TOKEN_FIELDS.filter((name) => !nonEmpty(tokens[name]));
+
   if (missing.length > 0)
     throw new CodexAuthError(
       `codex-auth-json is missing ${missing.join(", ")} under "tokens". ${SETUP}`,
     );
+
   return { tokens };
 }
 
@@ -68,9 +74,6 @@ export interface CodexHome {
   authPath: string;
 }
 
-// Writes the session into CODEX_HOME under RUNNER_TEMP with mode 0600 before Codex starts, so the
-// CLI can refresh the tokens in place without touching the runner's home directory. The directory
-// lives inside the per-run review directory, which the post step removes.
 export async function seedCodexHome(
   parent: string,
   credentials: CodexCredentials,

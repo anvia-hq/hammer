@@ -19,9 +19,10 @@ tar.finalize();
 const chunks = [];
 for await (const chunk of tar) chunks.push(chunk);
 const archive = gzipSync(Buffer.concat(chunks));
-let origin;
+const serverOrigin = () => `http://127.0.0.1:${server.address().port}`;
 const server = createServer(async (request, response) => {
   try {
+    const origin = serverOrigin();
     const url = new URL(request.url, origin);
     const path = url.pathname.replace(/^\/api\/v3/, "");
     const chunks = [];
@@ -34,7 +35,9 @@ const server = createServer(async (request, response) => {
       response.end(JSON.stringify(value));
     };
     const repo = { full_name: "acme/sandbox", clone_url: `${origin}/acme/sandbox.git` };
+
     if (path === "/user") return json({ login: "github-actions[bot]", type: "Bot" });
+
     if (path === "/repos/acme/sandbox/pulls/7")
       return json({
         number: 7,
@@ -48,6 +51,7 @@ const server = createServer(async (request, response) => {
         head: { sha: head, repo },
         base: { sha: base, repo },
       });
+
     if (path === "/repos/acme/sandbox/pulls/7/files")
       return json([
         {
@@ -61,13 +65,17 @@ const server = createServer(async (request, response) => {
             "@@ -1,3 +1,3 @@\n function get(user) {\n-  return user?.name;\n+  return user.name;\n }",
         },
       ]);
+
     if (path.includes("/contents/")) return json({ message: "Not found" }, 404);
+
     if (path.endsWith(`/tarball/${head}`)) {
       response.writeHead(200, { "content-type": "application/gzip" });
       return response.end(archive);
     }
+
     if (path === "/v1/chat/completions" && body.response_format)
       return json({ error: { message: "Native JSON schema unsupported" } }, 400);
+
     const review = JSON.stringify({
       summary: "Updates lookup",
       findings: [
@@ -83,10 +91,22 @@ const server = createServer(async (request, response) => {
       ],
       generalNotes: [],
     });
+
     if (path === "/v1/chat/completions" && body.stream) {
       response.writeHead(200, { "content-type": "text/event-stream" });
-      const chunk = (choices, usage) =>
-        `data: ${JSON.stringify({ id: "completion-1", object: "chat.completion.chunk", created: 1, model: "test-model", choices, ...(usage ? { usage } : {}) })}\n\n`;
+      const chunk = (choices, usage) => {
+        const payload = {
+          id: "completion-1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "test-model",
+          choices,
+        };
+
+        if (usage) payload.usage = usage;
+
+        return `data: ${JSON.stringify(payload)}\n\n`;
+      };
       response.write(
         chunk([{ index: 0, delta: { role: "assistant", content: review }, finish_reason: null }]),
       );
@@ -94,6 +114,7 @@ const server = createServer(async (request, response) => {
       response.write(chunk([], { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 }));
       return response.end("data: [DONE]\n\n");
     }
+
     if (path === "/v1/chat/completions")
       return json({
         id: "completion-1",
@@ -126,13 +147,18 @@ const server = createServer(async (request, response) => {
         ],
         usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
       });
+
     if (request.method === "POST" && path === "/repos/acme/sandbox/pulls/7/reviews")
       return json({ html_url: `${origin}/review/1` });
+
     if (path === "/repos/acme/sandbox/issues/7/comments")
       return json(request.method === "POST" ? { id: 2 } : []);
+
     if (request.method === "PATCH" && path === "/repos/acme/sandbox/issues/comments/2")
       return json({ id: 2 });
+
     if (path === "/repos/acme/sandbox/pulls/7/comments") return json([]);
+
     return json({ message: `Unexpected route ${path}` }, 500);
   } catch {
     response.writeHead(500);
@@ -140,7 +166,7 @@ const server = createServer(async (request, response) => {
   }
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-origin = `http://127.0.0.1:${server.address().port}`;
+const origin = serverOrigin();
 const output = join(directory, "output"),
   state = join(directory, "state"),
   summary = join(directory, "summary"),

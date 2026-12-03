@@ -4,6 +4,7 @@ import * as core from "@actions/core";
 
 export async function cleanup(directory: string, temp: string): Promise<void> {
   if (!directory) return;
+
   const root = await realpath(temp);
   let path: string;
   try {
@@ -11,10 +12,13 @@ export async function cleanup(directory: string, temp: string): Promise<void> {
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")
       return;
+
     throw error;
   }
+
   if (dirname(path) !== root || !basename(path).startsWith("hammer-review-"))
     throw new Error("Refusing to clean a directory outside Hammer's runner temp directory.");
+
   await rm(path, { recursive: true, force: true });
 }
 

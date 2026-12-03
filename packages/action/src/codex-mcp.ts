@@ -1,6 +1,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { realpathSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 
@@ -49,8 +50,6 @@ interface HostResponse {
   body: string;
 }
 
-// The host is on loopback and carries its own token, so this client talks to it directly instead of
-// going through the runner's proxy settings.
 function ask(
   url: string,
   authorization: string,
@@ -58,19 +57,22 @@ function ask(
 ): Promise<HostResponse> {
   return new Promise((resolve, reject) => {
     const payload = call.body === undefined ? undefined : JSON.stringify(call.body);
+    const headers: Record<string, string | number> = { authorization };
+
+    if (payload !== undefined) {
+      headers["content-type"] = "application/json";
+      headers["content-length"] = Buffer.byteLength(payload);
+    }
+
     const request = httpRequest(
       `${url}${call.path}`,
       {
         method: call.method,
-        headers: {
-          authorization,
-          ...(payload !== undefined
-            ? { "content-type": "application/json", "content-length": Buffer.byteLength(payload) }
-            : {}),
-        },
+        headers,
       },
       (response) => {
         const chunks: Buffer[] = [];
+        response.on("error", reject);
         response.on("data", (chunk: Buffer) => chunks.push(chunk));
         response.on("end", () =>
           resolve({
@@ -81,7 +83,9 @@ function ask(
       },
     );
     request.on("error", reject);
+
     if (payload !== undefined) request.write(payload);
+
     request.end();
   });
 }
@@ -90,10 +94,12 @@ export function httpToolProxy(env: NodeJS.ProcessEnv): CodexToolProxy {
   const url = (env[CODEX_TOOL_URL_ENV] ?? "").trim();
   const token = (env[CODEX_TOOL_TOKEN_ENV] ?? "").trim();
   const session = (env[CODEX_TOOL_SESSION_ENV] ?? "").trim();
+
   if (url === "" || token === "" || session === "")
     throw new Error(
       `${CODEX_TOOL_URL_ENV}, ${CODEX_TOOL_TOKEN_ENV} and ${CODEX_TOOL_SESSION_ENV} must all be set; the codex backend passes them from the Action.`,
     );
+
   const authorization = `Bearer ${token}`;
 
   return {
@@ -102,8 +108,10 @@ export function httpToolProxy(env: NodeJS.ProcessEnv): CodexToolProxy {
         method: "GET",
         path: `/tools?session=${encodeURIComponent(session)}`,
       });
+
       if (response.status !== 200)
         throw new Error(`Hammer's tool host refused the tool list (HTTP ${response.status}).`);
+
       const parsed = JSON.parse(response.body) as { tools?: CodexToolListing[] };
       return parsed.tools ?? [];
     },
@@ -113,8 +121,10 @@ export function httpToolProxy(env: NodeJS.ProcessEnv): CodexToolProxy {
         path: "/call",
         body: { session, name, input },
       });
+
       if (response.status !== 200)
         return `Hammer tool failed: the tool host answered HTTP ${response.status}.`;
+
       const parsed = JSON.parse(response.body) as { text?: string };
       return parsed.text ?? "";
     },
@@ -138,6 +148,16 @@ async function main(): Promise<void> {
   await startCodexMcpServer(proxy);
 }
 
-if (process.argv[1] !== undefined && process.argv[1] === fileURLToPath(import.meta.url)) {
+function isMainEntry(): boolean {
+  if (process.argv[1] === undefined) return false;
+
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMainEntry()) {
   await main();
 }

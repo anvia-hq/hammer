@@ -48,7 +48,9 @@ async function definitionsFor(input: { skills?: boolean } = {}): Promise<{
     pr: { title: "Add retry" },
     discussion: { title: "Add retry", body: "PR body", comments: [] },
   });
+
   if (input.skills !== true) return { definitions: reviewer, close: async () => {} };
+
   const skills = await loadReviewSkills(SKILLS_DIRECTORY);
   return {
     definitions: [
